@@ -62,6 +62,37 @@ start:
     mov si, msg_ok
     call print_string
 
+    ; --- E820 物理内存探测 ---
+    ; INT 15h, EAX=E820：查询系统的物理内存布局
+    ; 返回每条 20 字节的 address range descriptor，存到 0x8000 起
+    ; EBX = continuation value（0 表示第一次 / 结束）
+    ; 条目数量存到 0x8F00（word），供 C 内核读取
+    mov ax, 0x0000
+    mov es, ax                      ; ES = 0，ES:DI 指向 buffer
+    mov di, 0x8000                  ; buffer 物理地址 0x8000
+    xor ebx, ebx                    ; EBX = 0，第一次调用
+    xor bp, bp                      ; BP = 条目计数
+
+.e820_loop:
+    mov eax, 0x0000E820             ; E820 调用号
+    mov edx, 0x534D4150             ; 'SMAP' 签名
+    mov ecx, 20                     ; buffer 大小 = 20 字节
+    int 0x15
+    jc .e820_done                   ; CF=1：出错或不支持
+    cmp eax, 0x534D4150             ; 确认返回签名
+    jne .e820_done
+    test ecx, ecx                   ; 返回 0 字节则结束
+    jz .e820_done
+
+    inc bp                          ; 条目数 +1
+    add di, 20                      ; 下一个条目位置
+
+    test ebx, ebx                   ; EBX=0 表示最后一条
+    jnz .e820_loop
+
+.e820_done:
+    mov [0x8F00], bp                ; 保存条目数到 0x8F00
+
     ; --- 进入保护模式前的准备 ---
     cli                             ; 关中断（IDT 还没设置）
 
