@@ -1,32 +1,36 @@
 # nightglean-kernel
 
-> 2026，nightglean 重新定义了操作系统。
+> **2026 — nightglean redefines the operating system.**
 
-从第一行汇编开始，构建新一代操作系统内核。
+A next-generation OS kernel, built from the very first line of assembly.
 
-## 当前状态
+[![Build 001](docs/build-001-screenshot.png)](docs/build-001-screenshot.png)
 
-- [x] 引导扇区：CPU 加电后打印宣言
-- [ ] 保护模式切换
-- [ ] 内核主体（C 语言）
-- [ ] 内存管理
-- [ ] 进程调度
-- [ ] 文件系统
+*Build 001 running in QEMU — the screen output is produced by our own boot sector.*
 
-## 快速开始
+## Status
+
+- [x] Boot sector — prints the manifesto on power-on
+- [ ] Protected mode switch
+- [ ] Kernel core (C)
+- [ ] Memory management
+- [ ] Process scheduling
+- [ ] Filesystem
+
+## Quick Start
 
 ```bash
-# 安装依赖（Ubuntu/Debian）
-sudo apt-get install nasm qemu-system-x86_64
+# Install dependencies (Ubuntu/Debian)
+sudo apt-get install nasm qemu-system-x86
 
-# 编译
+# Build the boot image
 make
 
-# 运行
+# Run it in QEMU
 make run
 ```
 
-屏幕将显示：
+Expected output on screen:
 
 ```
   nightglean kernel
@@ -34,27 +38,38 @@ make run
   2026, redefining operating systems.
 ```
 
-## 目录结构
+## Repository Layout
 
 ```
 nightglean-kernel/
 ├── src/
-│   └── boot.asm     # 引导扇区（第一行代码）
+│   └── boot.asm      # Boot sector (the first line of code)
 ├── docs/
-│   └── VISION.md    # 设计愿景
-├── Makefile         # 构建脚本
+│   ├── VISION.md     # Design vision
+│   └── build-001-screenshot.png
+├── Makefile          # Build script
 └── README.md
 ```
 
-## 技术栈
+## Tech Stack
 
-- 汇编（NASM）→ 引导阶段
-- C → 内核主体
-- QEMU → 测试环境
-- x86 → 初始架构（后续扩展 RISC-V/ARM）
+| Layer | Choice |
+|-------|--------|
+| Boot stage | Assembly (NASM) |
+| Kernel core | C |
+| Test environment | QEMU |
+| Initial architecture | x86 (RISC-V / ARM planned) |
 
-## 构建记录
+## Build Log
 
-| Build | 日期 | 里程碑 |
-|-------|------|--------|
-| 001 | 2026-12-09 | 引导扇区，屏幕打印宣言 |
+| Build | Date | Milestone |
+|-------|------|-----------|
+| 001 | 2026-12-09 | Boot sector — prints the manifesto on screen |
+
+## Vision
+
+See [docs/VISION.md](docs/VISION.md) for the design philosophy and roadmap.
+
+---
+
+*nightglean — building in the dark, gleaning something new.*
