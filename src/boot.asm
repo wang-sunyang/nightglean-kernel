@@ -14,9 +14,9 @@
 org 0x7C00
 bits 16
 
-KERNEL_SECTOR   equ 2           ; kernel starts at disk sector 2
+KERNEL_SECTOR   equ 2           ; kernel starts at disk sector 2 (CHS)
 KERNEL_LOAD_SEG equ 0x1000      ; load to 0x1000:0000 = physical 0x10000
-KERNEL_SECTORS  equ 8           ; read 8 sectors (4 KB) - enough for kernel
+KERNEL_SECTORS  equ 16          ; read 16 sectors (8 KB) - .text+.data only; .bss is zeroed at runtime
 
 start:
     ; --- 初始化段寄存器和栈 ---
@@ -43,10 +43,8 @@ start:
     mov si, msg_loading
     call print_string
 
-    ; --- 用 BIOS int 13h 把内核读到内存 0x10000 ---
-    ; AH=0x02 (read sectors), AL=sector count
-    ; CH=cylinder, CL=sector, DH=head, DL=drive (0x80 = first HDD)
-    ; ES:BX = destination buffer
+    ; --- 用 BIOS int 13h AH=02h (CHS read) 把内核读到 0x10000 ---
+    ; 16 扇区在同一磁道内 (sector 2..17 < 63)，一次读完
     mov ax, KERNEL_LOAD_SEG
     mov es, ax
     xor bx, bx                      ; ES:BX = 0x1000:0000
@@ -167,6 +165,7 @@ gdt_descriptor:
 
 ; --- 数据区 ---
 boot_drive     db 0x00             ; BIOS 传入的启动驱动号
+
 msg_loading    db "Loading nightglean kernel...", 0
 msg_ok         db " OK", 13, 10, 0
 msg_disk_error db "DISK READ FAILED!", 0

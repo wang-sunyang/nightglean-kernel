@@ -1,9 +1,6 @@
 /* ============================================================
  *  nightglean kernel - linker script
- *  Build 002: Link the kernel at physical address 0x10000
- *
- *  The bootloader loads the kernel binary to 0x10000, so the
- *  linker must lay out all sections starting from that address.
+ *  Build 004: Export _kernel_end for the PMM
  * ============================================================ */
 
 ENTRY(_kernel_entry)
@@ -28,6 +25,10 @@ SECTIONS
         *(.bss)
         *(COMMON)
     }
+
+    /* 4KB-align the end so the PMM can reserve whole pages */
+    . = ALIGN(4096);
+    _kernel_end = .;
 
     /DISCARD/ : {
         *(.comment)
