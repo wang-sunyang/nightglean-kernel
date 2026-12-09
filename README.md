@@ -2,6 +2,8 @@
 
 > **2026 — nightglean redefines the operating system.**
 
+🌐 **Language**: **English** | [简体中文](README.zh-CN.md)
+
 A next-generation OS kernel, built from the very first line of assembly.
 
 [![Build 004](docs/build-004-screenshot.png)](docs/build-004-screenshot.png)
@@ -83,7 +85,8 @@ nightglean-kernel/
 │   └── linker.ld          # Linker script (kernel at 0x10000, exports _kernel_end)
 ├── docs/                  # VISION + build screenshots
 ├── Makefile
-└── README.md
+├── README.md              # English (default)
+└── README.zh-CN.md        # 简体中文
 ```
 
 ## Tech Stack
