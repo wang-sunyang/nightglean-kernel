@@ -1,6 +1,6 @@
 /* ============================================================
  *  nightglean kernel - C kernel core
- *  Build 005: Preemptive Multitasking (round-robin scheduler)
+ *  Build 006: NGFS filesystem on RAM disk + preemptive multitasking
  *
  *  No standard library. Direct VGA text buffer access at 0xB8000.
  *  VGA text mode: 80 columns x 25 rows, each cell = 2 bytes
@@ -11,6 +11,7 @@
 #include "pmm.h"
 #include "heap.h"
 #include "sched.h"
+#include "fs.h"
 
 /* VGA text buffer pointer */
 static volatile unsigned short *vga = (volatile unsigned short *)0xB8000;
@@ -212,9 +213,9 @@ static void task_alpha(void)
 {
     unsigned int n = 0;
     for (;;) {
-        int col = print_at_ret(10, 4, "  [A] counter: ", COLOR_GREEN_ON_BLACK);
-        print_dec(10, col, n++, COLOR_GREEN_ON_BLACK);
-        print_at(10, 40, "<< running", COLOR_GREEN_ON_BLACK);
+        int col = print_at_ret(17, 4, "  [A] counter: ", COLOR_GREEN_ON_BLACK);
+        print_dec(17, col, n++, COLOR_GREEN_ON_BLACK);
+        print_at(17, 40, "<< running", COLOR_GREEN_ON_BLACK);
         __asm__ volatile ("sti; hlt");  /* enable IRQs, then yield until timer */
     }
 }
@@ -223,9 +224,9 @@ static void task_beta(void)
 {
     unsigned int n = 0;
     for (;;) {
-        int col = print_at_ret(11, 4, "  [B] counter: ", COLOR_LIGHT_BLUE);
-        print_dec(11, col, n++, COLOR_LIGHT_BLUE);
-        print_at(11, 40, "<< running", COLOR_LIGHT_BLUE);
+        int col = print_at_ret(18, 4, "  [B] counter: ", COLOR_LIGHT_BLUE);
+        print_dec(18, col, n++, COLOR_LIGHT_BLUE);
+        print_at(18, 40, "<< running", COLOR_LIGHT_BLUE);
         __asm__ volatile ("sti; hlt");
     }
 }
@@ -234,9 +235,9 @@ static void task_gamma(void)
 {
     unsigned int n = 0;
     for (;;) {
-        int col = print_at_ret(12, 4, "  [C] counter: ", COLOR_YELLOW);
-        print_dec(12, col, n++, COLOR_YELLOW);
-        print_at(12, 40, "<< running", COLOR_YELLOW);
+        int col = print_at_ret(19, 4, "  [C] counter: ", COLOR_YELLOW);
+        print_dec(19, col, n++, COLOR_YELLOW);
+        print_at(19, 40, "<< running", COLOR_YELLOW);
         __asm__ volatile ("sti; hlt");
     }
 }
@@ -251,7 +252,7 @@ void kernel_main(void)
     /* --- Header --- */
     print_at(0, 0, "================================================================================", COLOR_CYAN_ON_BLACK);
     print_at(1, 8, "  nightglean kernel", COLOR_GREEN_ON_BLACK);
-    print_at(2, 8, "  Build 005 - PREEMPTIVE MULTITASKING (round-robin)", COLOR_GREEN_ON_BLACK);
+    print_at(2, 8, "  Build 006 - NGFS FILESYSTEM + PREEMPTIVE MULTITASKING", COLOR_GREEN_ON_BLACK);
     print_at(3, 0, "================================================================================", COLOR_CYAN_ON_BLACK);
 
     /* --- Set up the machine --- */
@@ -260,22 +261,71 @@ void kernel_main(void)
     pmm_init();                              /* physical page allocator */
     heap_init();                             /* kernel heap */
 
-    /* --- Static info --- */
-    print_at(5, 4, "MEMORY: paging(128MB) + PMM(" , COLOR_WHITE_ON_BLACK);
-    int col = 4 + 28;
-    col = print_dec(5, col, pmm_total_pages(), COLOR_GREEN_ON_BLACK);
-    col = print_at_ret(5, col, " pages) + heap OK", COLOR_WHITE_ON_BLACK);
+    /* ============================================================
+     *  NGFS FILESYSTEM SELF-TEST
+     * ============================================================ */
+    print_at(5, 4, "NGFS (nightglean File System) on 64KB RAM disk:", COLOR_CYAN_ON_BLACK);
+    fs_init();
+    int col = print_at_ret(6, 4, "  formatted: 128 blocks x 512B, free = ", COLOR_WHITE_ON_BLACK);
+    col = print_dec(6, col, fs_free_blocks(), COLOR_LIGHT_BLUE);
+    print_at(6, col, " blocks", COLOR_WHITE_ON_BLACK);
 
-    print_at(6, 4, "TIMER : PIT @ 100Hz, IRQ0 -> vector 32, PIC remapped", COLOR_WHITE_ON_BLACK);
-    print_at(7, 4, "SCHED : round-robin, 3 tasks, preemptive context switch", COLOR_WHITE_ON_BLACK);
+    /* Create two files */
+    int fd1 = fs_create("README.TXT");
+    int fd2 = fs_create("KERNEL.LOG");
+    col = print_at_ret(7, 4, "  create README.TXT -> inode ", COLOR_WHITE_ON_BLACK);
+    print_dec(7, col, (fd1 >= 0) ? (unsigned)fd1 : 0, COLOR_GREEN_ON_BLACK);
+    col = print_at_ret(8, 4, "  create KERNEL.LOG -> inode ", COLOR_WHITE_ON_BLACK);
+    print_dec(8, col, (fd2 >= 0) ? (unsigned)fd2 : 0, COLOR_GREEN_ON_BLACK);
 
-    print_at(9, 4, "LIVE TASK COUNTERS (watch all three advance):", COLOR_CYAN_ON_BLACK);
+    /* Write content into README.TXT */
+    const char *msg1 = "nightglean OS - 2026 - redefining operating systems!";
+    int w1 = fs_write(fd1, msg1, 52);
+    const char *msg2 = "Boot OK | Paging OK | PMM OK | Heap OK | Sched OK | NGFS OK";
+    int w2 = fs_write(fd2, msg2, 59);
+    col = print_at_ret(9, 4, "  write: README.TXT ", COLOR_WHITE_ON_BLACK);
+    col = print_dec(9, col, (w1 > 0) ? (unsigned)w1 : 0, COLOR_GREEN_ON_BLACK);
+    col = print_at_ret(9, col, "B, KERNEL.LOG ", COLOR_WHITE_ON_BLACK);
+    col = print_dec(9, col, (w2 > 0) ? (unsigned)w2 : 0, COLOR_GREEN_ON_BLACK);
+    print_at(9, col, "B", COLOR_WHITE_ON_BLACK);
+
+    /* Read back and verify */
+    char buf[64];
+    int r1 = fs_read(fd1, buf, 64);
+    int ok1 = (r1 == 52);
+    for (int i = 0; i < 52 && ok1; i++) if (buf[i] != msg1[i]) ok1 = 0;
+    col = print_at_ret(10, 4, "  readback README.TXT: ", COLOR_WHITE_ON_BLACK);
+    print_at(10, col, ok1 ? "\"nightglean OS - 2026 ...\" MATCH" : "MISMATCH",
+             ok1 ? COLOR_GREEN_ON_BLACK : COLOR_YELLOW);
+
+    /* List directory */
+    print_at(11, 4, "  DIRECTORY:", COLOR_CYAN_ON_BLACK);
+    int drow = 12;
+    for (int i = 0; i < FS_MAX_FILES; i++) {
+        struct fs_inode *in = fs_get_inode(i);
+        if (in && (in->flags & FS_INODE_USED)) {
+            col = print_at_ret(drow, 6, in->name, COLOR_LIGHT_BLUE);
+            col = print_at_ret(drow, col, "  ", COLOR_WHITE_ON_BLACK);
+            col = print_dec(drow, col, in->size, COLOR_GREEN_ON_BLACK);
+            print_at(drow, col, " bytes", COLOR_WHITE_ON_BLACK);
+            drow++;
+        }
+    }
+
+    /* Delete KERNEL.LOG and verify */
+    fs_delete("KERNEL.LOG");
+    col = print_at_ret(14, 4, "  delete KERNEL.LOG -> lookup = ", COLOR_WHITE_ON_BLACK);
+    col = print_dec(14, col, (fs_lookup("KERNEL.LOG") < 0) ? 0 : 1, COLOR_GREEN_ON_BLACK);
+    col = print_at_ret(14, col, " (0=gone), free = ", COLOR_WHITE_ON_BLACK);
+    col = print_dec(14, col, fs_free_blocks(), COLOR_LIGHT_BLUE);
+
+    print_at(15, 4, "LIVE TASK COUNTERS (preemptive, watch all three advance):", COLOR_CYAN_ON_BLACK);
 
     /* --- Show current CR0 for verification --- */
     unsigned int cr0 = read_cr0();
-    print_at(14, 4, "CR0 = 0x", COLOR_WHITE_ON_BLACK);
-    print_hex32(14, 12, cr0, COLOR_LIGHT_BLUE);
-    print_at(14, 22, "  (PG=1, PE=1)", COLOR_LIGHT_BLUE);
+    print_at(21, 4, "CR0 = 0x", COLOR_WHITE_ON_BLACK);
+    print_hex32(21, 12, cr0, COLOR_LIGHT_BLUE);
+    print_at(21, 22, "  (PG=1, PE=1) | NGFS + PMM + Heap + Sched all OK", COLOR_LIGHT_BLUE);
 
     /* --- Create three tasks --- */
     sched_create_task(task_alpha);

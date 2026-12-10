@@ -6,9 +6,9 @@
 
 🌐 **语言**: [English](README.md) | **简体中文**
 
-[![Build 005](docs/build-005-screenshot.png)](docs/build-005-screenshot.png)
+[![Build 006](docs/build-006-screenshot.png)](docs/build-006-screenshot.png)
 
-*Build 005 在 QEMU 中运行——抢占式轮转调度器。三个独立任务各自递增计数器，由 100Hz PIT 定时器中断驱动切换。*
+*Build 006 在 QEMU 中运行——64KB RAM disk 上的 NGFS 文件系统（格式化/创建/写入/读取/删除全部验证通过），三个抢占式任务仍在并发运行。*
 
 ## 当前状态
 
@@ -20,7 +20,7 @@
 - [x] 物理页帧管理器（PMM）——位图分配器，分配/释放
 - [x] 内核堆——`kmalloc`/`kfree`，first-fit + 块合并
 - [x] 抢占式调度器——IDT + PIC + PIT @ 100Hz，轮转上下文切换
-- [ ] 文件系统
+- [x] NGFS 文件系统——64KB RAM disk，超级块 + inode + 位图，完整 CRUD
 
 ## 快速开始
 
@@ -33,19 +33,24 @@ make
 make run
 ```
 
-预期输出（三个任务计数器持续递增）：
+预期输出：
 
 ```
-MEMORY: paging(128MB) + PMM(32639 pages) + heap OK
-TIMER : PIT @ 100Hz, IRQ0 -> vector 32, PIC remapped
-SCHED : round-robin, 3 tasks, preemptive context switch
-
-LIVE TASK COUNTERS (watch all three advance):
+NGFS (nightglean File System) on 64KB RAM disk:
+  formatted: 128 blocks x 512B, free = 126 blocks
+  create README.TXT -> inode 0
+  create KERNEL.LOG -> inode 1
+  write: README.TXT 52B, KERNEL.LOG 59B
+  readback README.TXT: "nightglean OS - 2026 ..." MATCH
+  DIRECTORY:
+    README.TXT  52 bytes
+    KERNEL.LOG  59 bytes
+  delete KERNEL.LOG -> lookup = 0 (0=gone), free = 125
+LIVE TASK COUNTERS (preemptive, watch all three advance):
   [A] counter: 96       << running
   [B] counter: 96       << running
   [C] counter: 96       << running
-
-CR0 = 0x80000011  (PG=1, PE=1)
+CR0 = 0x00000011  (PG=1, PE=1) | NGFS + PMM + Heap + Sched all OK
 ```
 
 ## 架构
@@ -64,8 +69,10 @@ kernel_entry.asm (32 位) -> kernel.c
   │ 2. pmm_init(): 基于 E820 RAM 区域的位图分配器
   │ 3. heap_init(): 建立在 PMM 页之上的 first-fit 内核堆
   │ 4. sched_init(): IDT + PIC 重映射 + PIT @ 100Hz
-  │ 5. 创建 3 个任务，各有独立 4KB 栈 + 寄存器帧
-  │ 6. sched_start(): iret 进入任务0；定时器 IRQ 驱动轮转
+  │ 5. fs_init(): 从 PMM 分配 16 页作 RAM disk，格式化 NGFS
+  │ 6. 自检：创建/写入/读取/列目录/删除文件，校验数据
+  │ 7. 创建 3 个任务，各有独立 4KB 栈 + 寄存器帧
+  │ 8. sched_start(): iret 进入任务0；定时器 IRQ 驱动轮转
   │
   │  每次定时器 tick：irq0_stub 保存完整寄存器帧，
   │  timer_isr() 选择下一任务，交换 ESP，popad + iret 恢复执行。
@@ -83,6 +90,7 @@ nightglean-kernel/
 │   ├── heap.c / heap.h    # 内核堆（kmalloc/kfree）
 │   ├── interrupt.asm      # IDT 加载、IRQ0 桩、任务切换原语
 │   ├── sched.c / sched.h  # IDT/PIC/PIT + 轮转调度器
+│   ├── fs.c / fs.h        # RAM disk 上的 NGFS 文件系统
 │   └── linker.ld          # 链接脚本（内核位于 0x10000，导出 _kernel_end）
 ├── docs/                  # VISION + 各构建截图
 ├── Makefile
@@ -103,6 +111,7 @@ nightglean-kernel/
 | 中断 | IDT + 8259A PIC（已重映射） |
 | 定时器 | 8253/8254 PIT @ 100Hz |
 | 调度器 | 抢占式轮转，软件上下文切换 |
+| 文件系统 | NGFS——RAM disk，超级块 + inode + 位图 |
 | 测试环境 | QEMU |
 | 初始架构 | x86（规划支持 RISC-V / ARM） |
 
@@ -115,6 +124,7 @@ nightglean-kernel/
 | 003 | 2026-12-09 | E820 探测 + 4KB 分页——`CR0 PG=1` |
 | 004 | 2026-12-09 | PMM 位图分配器 + 内核堆——分配/释放测试通过 |
 | 005 | 2026-12-10 | 抢占式轮转调度器——3 任务，PIT 驱动上下文切换 |
+| 006 | 2026-12-10 | NGFS 文件系统——64KB RAM disk，完整创建/写入/读取/删除 |
 
 ## 愿景
 

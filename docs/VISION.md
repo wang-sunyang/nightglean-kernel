@@ -24,4 +24,5 @@
 - [x] Build 003：E820 物理内存探测 + 4KB 分页（CR0 PG=1，127MB RAM 已识别）
 - [x] Build 004：物理页帧分配器（位图）+ 内核堆 kmalloc/kfree（first-fit + 块合并）
 - [x] Build 005：抢占式轮转调度（IDT + PIC + PIT 100Hz + 上下文切换，3 任务并发）
-- [ ] Build 006：文件系统
+- [x] Build 006：NGFS 文件系统（64KB RAM disk，超级块 + inode + 位图，完整 CRUD）
+- [ ] Build 007：用户态与系统调用（ring 3 + syscall 门）
