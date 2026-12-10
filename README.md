@@ -6,9 +6,9 @@
 
 A next-generation OS kernel, built from the very first line of assembly.
 
-[![Build 004](docs/build-004-screenshot.png)](docs/build-004-screenshot.png)
+[![Build 005](docs/build-005-screenshot.png)](docs/build-005-screenshot.png)
 
-*Build 004 running in QEMU — bitmap page-frame allocator + first-fit kernel heap. Page alloc/free, `0xDEADBEEF` write/read-back, and `kmalloc` integrity tests all pass.*
+*Build 005 running in QEMU — preemptive round-robin scheduler. Three independent tasks each advance their own counter, switched by a 100 Hz PIT timer interrupt.*
 
 ## Status
 
@@ -19,7 +19,7 @@ A next-generation OS kernel, built from the very first line of assembly.
 - [x] 4KB paging — identity mapping 128MB, CR3 + CR0.PG enabled
 - [x] Physical Page Manager (PMM) — bitmap allocator, alloc/free
 - [x] Kernel heap — `kmalloc`/`kfree`, first-fit with block coalescing
-- [ ] Process scheduling
+- [x] Preemptive scheduler — IDT + PIC + PIT @ 100Hz, round-robin context switch
 - [ ] Filesystem
 
 ## Quick Start
@@ -33,25 +33,19 @@ make
 make run
 ```
 
-Expected output:
+Expected output (three task counters advance continuously):
 
 ```
-PHYSICAL MEMORY MANAGER (bitmap allocator):
-  RAM pages: 32639   Free: 32480   Used: 159
-  alloc_page() -> 0x00100000  0x00101000
-  write 0xDEADBEEF -> read back: DEADBEEF
-  free_page()  -> Free pages now: 32479
+MEMORY: paging(128MB) + PMM(32639 pages) + heap OK
+TIMER : PIT @ 100Hz, IRQ0 -> vector 32, PIC remapped
+SCHED : round-robin, 3 tasks, preemptive context switch
 
-KERNEL HEAP (kmalloc / kfree, first-fit):
-  kmalloc(64)  -> 0x00101008
-  kmalloc(128) -> 0x00101050
-  kmalloc(32)  -> 0x00101080
-  heap integrity: PASS (patterns intact)
-  kfree(b) -> heap used: 96 / total: 4096 bytes
+LIVE TASK COUNTERS (watch all three advance):
+  [A] counter: 96       << running
+  [B] counter: 96       << running
+  [C] counter: 96       << running
 
-VERIFY:
-  CR0 = 0x80000011  (PG=1, PE=1)
-  4KB paging + PMM + heap all operational.
+CR0 = 0x80000011  (PG=1, PE=1)
 ```
 
 ## Architecture
@@ -69,7 +63,12 @@ kernel_entry.asm (32-bit) -> kernel.c
   │ 1. setup_paging(): 32 page tables, identity-map 128MB, CR3 + CR0.PG
   │ 2. pmm_init(): bitmap allocator over E820 RAM regions
   │ 3. heap_init(): first-fit kernel heap on top of PMM pages
-  │ 4. self-test: page alloc/free + write/read-back + kmalloc integrity
+  │ 4. sched_init(): IDT + PIC remap + PIT @ 100Hz
+  │ 5. create 3 tasks, each with its own 4KB stack + register frame
+  │ 6. sched_start(): iret into task 0; timer IRQ drives round-robin
+  │
+  │  On each timer tick: irq0_stub saves full register frame,
+  │  timer_isr() picks next task, swap ESP, popad + iret resumes it.
 ```
 
 ## Repository Layout
@@ -82,6 +81,8 @@ nightglean-kernel/
 │   ├── kernel.c / .h      # Kernel core + paging setup
 │   ├── pmm.c / pmm.h      # Physical page-frame manager (bitmap)
 │   ├── heap.c / heap.h    # Kernel heap (kmalloc/kfree)
+│   ├── interrupt.asm      # IDT flush, IRQ0 stub, task switch primitives
+│   ├── sched.c / sched.h  # IDT/PIC/PIT + round-robin scheduler
 │   └── linker.ld          # Linker script (kernel at 0x10000, exports _kernel_end)
 ├── docs/                  # VISION + build screenshots
 ├── Makefile
@@ -99,6 +100,9 @@ nightglean-kernel/
 | Paging | 4KB pages, identity mapping 128MB |
 | Physical memory | Bitmap page-frame allocator |
 | Kernel heap | First-fit + block coalescing |
+| Interrupts | IDT + 8259A PIC (remapped) |
+| Timer | 8253/8254 PIT @ 100Hz |
+| Scheduler | Preemptive round-robin, software context switch |
 | Test environment | QEMU |
 | Initial architecture | x86 (RISC-V / ARM planned) |
 
@@ -110,6 +114,7 @@ nightglean-kernel/
 | 002 | 2026-12-09 | 32-bit Protected Mode + C kernel — `CR0 PE=1` |
 | 003 | 2026-12-09 | E820 detection + 4KB paging — `CR0 PG=1` |
 | 004 | 2026-12-09 | PMM bitmap allocator + kernel heap — alloc/free tests pass |
+| 005 | 2026-12-10 | Preemptive round-robin scheduler — 3 tasks, PIT-driven context switch |
 
 ## Vision
 

@@ -1,6 +1,6 @@
 /* ============================================================
  *  nightglean kernel - C kernel core
- *  Build 004: Physical Memory Manager + Kernel Heap
+ *  Build 005: Preemptive Multitasking (round-robin scheduler)
  *
  *  No standard library. Direct VGA text buffer access at 0xB8000.
  *  VGA text mode: 80 columns x 25 rows, each cell = 2 bytes
@@ -10,6 +10,7 @@
 
 #include "pmm.h"
 #include "heap.h"
+#include "sched.h"
 
 /* VGA text buffer pointer */
 static volatile unsigned short *vga = (volatile unsigned short *)0xB8000;
@@ -202,6 +203,45 @@ static void show_e820_entries(void)
 }
 
 /* ------------------------------------------------------------
+ *  Demo tasks: three independent tasks each printing its own
+ *  counter on a different screen row.  The preemptive scheduler
+ *  switches between them every timer tick, so all three counters
+ *  advance "at the same time".
+ * ------------------------------------------------------------ */
+static void task_alpha(void)
+{
+    unsigned int n = 0;
+    for (;;) {
+        int col = print_at_ret(10, 4, "  [A] counter: ", COLOR_GREEN_ON_BLACK);
+        print_dec(10, col, n++, COLOR_GREEN_ON_BLACK);
+        print_at(10, 40, "<< running", COLOR_GREEN_ON_BLACK);
+        __asm__ volatile ("sti; hlt");  /* enable IRQs, then yield until timer */
+    }
+}
+
+static void task_beta(void)
+{
+    unsigned int n = 0;
+    for (;;) {
+        int col = print_at_ret(11, 4, "  [B] counter: ", COLOR_LIGHT_BLUE);
+        print_dec(11, col, n++, COLOR_LIGHT_BLUE);
+        print_at(11, 40, "<< running", COLOR_LIGHT_BLUE);
+        __asm__ volatile ("sti; hlt");
+    }
+}
+
+static void task_gamma(void)
+{
+    unsigned int n = 0;
+    for (;;) {
+        int col = print_at_ret(12, 4, "  [C] counter: ", COLOR_YELLOW);
+        print_dec(12, col, n++, COLOR_YELLOW);
+        print_at(12, 40, "<< running", COLOR_YELLOW);
+        __asm__ volatile ("sti; hlt");
+    }
+}
+
+/* ------------------------------------------------------------
  *  kernel_main - the C entry point of our kernel
  * ------------------------------------------------------------ */
 void kernel_main(void)
@@ -211,85 +251,41 @@ void kernel_main(void)
     /* --- Header --- */
     print_at(0, 0, "================================================================================", COLOR_CYAN_ON_BLACK);
     print_at(1, 8, "  nightglean kernel", COLOR_GREEN_ON_BLACK);
-    print_at(2, 8, "  Build 004 - PHYSICAL MEMORY MANAGER + KERNEL HEAP", COLOR_GREEN_ON_BLACK);
+    print_at(2, 8, "  Build 005 - PREEMPTIVE MULTITASKING (round-robin)", COLOR_GREEN_ON_BLACK);
     print_at(3, 0, "================================================================================", COLOR_CYAN_ON_BLACK);
 
-    /* --- Enable paging FIRST (identity map 128MB) --- */
-    unsigned int pd_addr = setup_paging();
+    /* --- Set up the machine --- */
+    unsigned int pd_addr = setup_paging();   /* identity-map 128MB */
     (void)pd_addr;
+    pmm_init();                              /* physical page allocator */
+    heap_init();                             /* kernel heap */
 
-    /* --- Initialize PMM (reads E820, builds page bitmap) --- */
-    pmm_init();
+    /* --- Static info --- */
+    print_at(5, 4, "MEMORY: paging(128MB) + PMM(" , COLOR_WHITE_ON_BLACK);
+    int col = 4 + 28;
+    col = print_dec(5, col, pmm_total_pages(), COLOR_GREEN_ON_BLACK);
+    col = print_at_ret(5, col, " pages) + heap OK", COLOR_WHITE_ON_BLACK);
 
-    /* --- PMM statistics --- */
-    print_at(5, 4, "PHYSICAL MEMORY MANAGER (bitmap allocator):", COLOR_CYAN_ON_BLACK);
-    int col = 4;
-    col = print_at_ret(6, col, "  RAM pages: ", COLOR_WHITE_ON_BLACK);
-    col = print_dec(6, col, pmm_total_pages(), COLOR_GREEN_ON_BLACK);
-    col = print_at_ret(6, col, "   Free: ", COLOR_WHITE_ON_BLACK);
-    col = print_dec(6, col, pmm_free_pages(), COLOR_LIGHT_BLUE);
-    col = print_at_ret(6, col, "   Used: ", COLOR_WHITE_ON_BLACK);
-    col = print_dec(6, col, pmm_used_pages(), COLOR_YELLOW);
+    print_at(6, 4, "TIMER : PIT @ 100Hz, IRQ0 -> vector 32, PIC remapped", COLOR_WHITE_ON_BLACK);
+    print_at(7, 4, "SCHED : round-robin, 3 tasks, preemptive context switch", COLOR_WHITE_ON_BLACK);
 
-    /* --- Demonstrate page alloc/free --- */
-    void *pg1 = pmm_alloc_page();
-    void *pg2 = pmm_alloc_page();
-    print_at(7, 4, "  alloc_page() -> ", COLOR_WHITE_ON_BLACK);
-    print_hex32(7, 22, (unsigned int)(unsigned long)pg1, COLOR_GREEN_ON_BLACK);
-    print_hex32(7, 32, (unsigned int)(unsigned long)pg2, COLOR_GREEN_ON_BLACK);
-    /* Write/read back through the page to prove mapping works */
-    *(volatile unsigned int *)pg1 = 0xDEADBEEF;
-    unsigned int check1 = *(volatile unsigned int *)pg1;
-    print_at(8, 4, "  write 0xDEADBEEF -> read back: ", COLOR_WHITE_ON_BLACK);
-    print_hex32(8, 36, check1, (check1 == 0xDEADBEEF) ? COLOR_GREEN_ON_BLACK : COLOR_YELLOW);
+    print_at(9, 4, "LIVE TASK COUNTERS (watch all three advance):", COLOR_CYAN_ON_BLACK);
 
-    pmm_free_page(pg2);
-    col = print_at_ret(9, 4, "  free_page()  -> Free pages now: ", COLOR_WHITE_ON_BLACK);
-    col = print_dec(9, col, pmm_free_pages(), COLOR_LIGHT_BLUE);
-
-    /* --- Initialize kernel heap --- */
-    heap_init();
-    print_at(11, 4, "KERNEL HEAP (kmalloc / kfree, first-fit):", COLOR_CYAN_ON_BLACK);
-
-    unsigned char *a = (unsigned char *)kmalloc(64);
-    unsigned char *b = (unsigned char *)kmalloc(128);
-    unsigned char *c = (unsigned char *)kmalloc(32);
-
-    print_at(12, 4, "  kmalloc(64)  -> ", COLOR_WHITE_ON_BLACK);
-    print_hex32(12, 22, (unsigned int)(unsigned long)a, COLOR_GREEN_ON_BLACK);
-    print_at(13, 4, "  kmalloc(128) -> ", COLOR_WHITE_ON_BLACK);
-    print_hex32(13, 22, (unsigned int)(unsigned long)b, COLOR_GREEN_ON_BLACK);
-    print_at(14, 4, "  kmalloc(32)  -> ", COLOR_WHITE_ON_BLACK);
-    print_hex32(14, 22, (unsigned int)(unsigned long)c, COLOR_GREEN_ON_BLACK);
-
-    /* Fill blocks with patterns and verify */
-    for (int i = 0; i < 64; i++)  a[i] = 0xAA;
-    for (int i = 0; i < 128; i++) b[i] = 0xBB;
-    for (int i = 0; i < 32; i++)  c[i] = 0xCC;
-    int heap_ok = (a[63] == 0xAA && b[127] == 0xBB && c[31] == 0xCC);
-
-    col = print_at_ret(15, 4, "  heap integrity: ", COLOR_WHITE_ON_BLACK);
-    print_at(15, col, heap_ok ? "PASS (patterns intact)" : "FAIL",
-             heap_ok ? COLOR_GREEN_ON_BLACK : COLOR_YELLOW);
-
-    kfree(b);
-    col = print_at_ret(16, 4, "  kfree(b) -> heap used: ", COLOR_WHITE_ON_BLACK);
-    col = print_dec(16, col, heap_used_bytes(), COLOR_LIGHT_BLUE);
-    col = print_at_ret(16, col, " / total: ", COLOR_WHITE_ON_BLACK);
-    col = print_dec(16, col, heap_total_bytes(), COLOR_LIGHT_BLUE);
-    print_at(16, col, " bytes", COLOR_WHITE_ON_BLACK);
-
-    /* --- Verification --- */
+    /* --- Show current CR0 for verification --- */
     unsigned int cr0 = read_cr0();
-    print_at(18, 4, "VERIFY:", COLOR_CYAN_ON_BLACK);
-    print_at(19, 4, "  CR0 = 0x", COLOR_WHITE_ON_BLACK);
-    print_hex32(19, 14, cr0, COLOR_LIGHT_BLUE);
-    print_at(19, 24, " (PG=1, PE=1)", COLOR_LIGHT_BLUE);
-    print_at(20, 4, "  4KB paging + PMM + heap all operational.", COLOR_WHITE_ON_BLACK);
+    print_at(14, 4, "CR0 = 0x", COLOR_WHITE_ON_BLACK);
+    print_hex32(14, 12, cr0, COLOR_LIGHT_BLUE);
+    print_at(14, 22, "  (PG=1, PE=1)", COLOR_LIGHT_BLUE);
 
-    print_at(22, 4, "2026, redefining operating systems.  > _", COLOR_GREEN_ON_BLACK);
+    /* --- Create three tasks --- */
+    sched_create_task(task_alpha);
+    sched_create_task(task_beta);
+    sched_create_task(task_gamma);
 
-    for (;;) {
-        __asm__ volatile ("hlt");
-    }
+    /* --- Initialize scheduler and jump into task 0 (never returns) --- */
+    sched_init();
+    sched_start();
+
+    /* unreachable */
+    for (;;) { __asm__ volatile ("hlt"); }
 }

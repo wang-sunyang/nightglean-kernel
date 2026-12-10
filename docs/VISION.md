@@ -23,5 +23,5 @@
 - [x] Build 002：切换到 32 位保护模式 + C 内核主体（CR0 PE=1 已验证）
 - [x] Build 003：E820 物理内存探测 + 4KB 分页（CR0 PG=1，127MB RAM 已识别）
 - [x] Build 004：物理页帧分配器（位图）+ 内核堆 kmalloc/kfree（first-fit + 块合并）
-- [ ] Build 005：进程调度（上下文切换 + 简单轮转）
+- [x] Build 005：抢占式轮转调度（IDT + PIC + PIT 100Hz + 上下文切换，3 任务并发）
 - [ ] Build 006：文件系统
