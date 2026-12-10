@@ -6,9 +6,9 @@
 
 🌐 **语言**: [English](README.md) | **简体中文**
 
-[![Build 006](docs/build-006-screenshot.png)](docs/build-006-screenshot.png)
+[![Build 007](docs/build-007-screenshot.png)](docs/build-007-screenshot.png)
 
-*Build 006 在 QEMU 中运行——64KB RAM disk 上的 NGFS 文件系统（格式化/创建/写入/读取/删除全部验证通过），三个抢占式任务仍在并发运行。*
+*Build 007 在 QEMU 中运行——ring 3 用户程序通过 `int 0x80` 系统调用请求内核服务，随后内核恢复并启动抢占式多任务。*
 
 ## 当前状态
 
@@ -21,6 +21,7 @@
 - [x] 内核堆——`kmalloc`/`kfree`，first-fit + 块合并
 - [x] 抢占式调度器——IDT + PIC + PIT @ 100Hz，轮转上下文切换
 - [x] NGFS 文件系统——64KB RAM disk，超级块 + inode + 位图，完整 CRUD
+- [x] Ring 3 用户态 + `int 0x80` 系统调用（GDT 用户段、TSS、系统调用门）
 
 ## 快速开始
 
@@ -46,11 +47,14 @@ NGFS (nightglean File System) on 64KB RAM disk:
     README.TXT  52 bytes
     KERNEL.LOG  59 bytes
   delete KERNEL.LOG -> lookup = 0 (0=gone), free = 125
-LIVE TASK COUNTERS (preemptive, watch all three advance):
+CR0 = 0x00000011  (PG=1, PE=1) | NGFS + PMM + Heap OK
+
+RING 3 USER-MODE PROGRAM (via int 0x80 syscalls):
+Hello from RING 3 (user mode) via int 0x80 syscall!
+LIVE TASK COUNTERS (preemptive, ring0 kernel tasks):
   [A] counter: 96       << running
   [B] counter: 96       << running
   [C] counter: 96       << running
-CR0 = 0x00000011  (PG=1, PE=1) | NGFS + PMM + Heap + Sched all OK
 ```
 
 ## 架构
@@ -68,14 +72,21 @@ kernel_entry.asm (32 位) -> kernel.c
   │ 1. setup_paging(): 32 个页表，identity-map 128MB，CR3 + CR0.PG
   │ 2. pmm_init(): 基于 E820 RAM 区域的位图分配器
   │ 3. heap_init(): 建立在 PMM 页之上的 first-fit 内核堆
-  │ 4. sched_init(): IDT + PIC 重映射 + PIT @ 100Hz
-  │ 5. fs_init(): 从 PMM 分配 16 页作 RAM disk，格式化 NGFS
-  │ 6. 自检：创建/写入/读取/列目录/删除文件，校验数据
-  │ 7. 创建 3 个任务，各有独立 4KB 栈 + 寄存器帧
-  │ 8. sched_start(): iret 进入任务0；定时器 IRQ 驱动轮转
+  │ 4. fs_init(): 从 PMM 分配 16 页作 RAM disk，格式化 NGFS
+  │ 5. 自检：创建/写入/读取/列目录/删除文件，校验数据
+  │ 6. gdt_install(): 内核+用户段(DPL3) + TSS
+  │ 7. syscall_init(): int 0x80 DPL3 门，然后 lidt
+  │ 8. switch_to_user(): iret 进入 ring 3 用户程序
+  │    → 用户调用 SYS_PRINT (int 0x80) → 内核写 VGA
+  │    → 用户调用 SYS_EXIT → 内核在 ring 0 恢复
+  │ 9. kernel_boot_tasks(): sched_init()(IDT+PIC+PIT)，创建3任务，
+  │    sched_start(): iret 进入任务0；定时器 IRQ 驱动轮转
   │
   │  每次定时器 tick：irq0_stub 保存完整寄存器帧，
   │  timer_isr() 选择下一任务，交换 ESP，popad + iret 恢复执行。
+  │
+  │  注意：PDE 和 PTE 都必须设 U/S 位，用户态内存访问才合法；
+  │  用户态在 PIC 重映射前以 IF=0 运行。
 ```
 
 ## 仓库结构
@@ -91,6 +102,9 @@ nightglean-kernel/
 │   ├── interrupt.asm      # IDT 加载、IRQ0 桩、任务切换原语
 │   ├── sched.c / sched.h  # IDT/PIC/PIT + 轮转调度器
 │   ├── fs.c / fs.h        # RAM disk 上的 NGFS 文件系统
+│   ├── gdt.c / gdt.h      # 含用户段 + TSS 的 GDT
+│   ├── syscall.c / .h     # int 0x80 分发器 + ring3 启动器
+│   ├── syscall_asm.asm    # 系统调用桩 + ring3 用户程序
 │   └── linker.ld          # 链接脚本（内核位于 0x10000，导出 _kernel_end）
 ├── docs/                  # VISION + 各构建截图
 ├── Makefile
@@ -112,6 +126,8 @@ nightglean-kernel/
 | 定时器 | 8253/8254 PIT @ 100Hz |
 | 调度器 | 抢占式轮转，软件上下文切换 |
 | 文件系统 | NGFS——RAM disk，超级块 + inode + 位图 |
+| 特权级 | Ring 0 内核 + Ring 3 用户（GDT DPL3 段） |
+| 系统调用 | `int 0x80` 门 → 分发（SYS_PRINT、SYS_GETPID、SYS_EXIT） |
 | 测试环境 | QEMU |
 | 初始架构 | x86（规划支持 RISC-V / ARM） |
 
@@ -125,6 +141,7 @@ nightglean-kernel/
 | 004 | 2026-12-09 | PMM 位图分配器 + 内核堆——分配/释放测试通过 |
 | 005 | 2026-12-10 | 抢占式轮转调度器——3 任务，PIT 驱动上下文切换 |
 | 006 | 2026-12-10 | NGFS 文件系统——64KB RAM disk，完整创建/写入/读取/删除 |
+| 007 | 2026-12-10 | Ring 3 用户态 + `int 0x80` 系统调用——用户/内核特权隔离 |
 
 ## 愿景
 

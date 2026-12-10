@@ -25,4 +25,5 @@
 - [x] Build 004：物理页帧分配器（位图）+ 内核堆 kmalloc/kfree（first-fit + 块合并）
 - [x] Build 005：抢占式轮转调度（IDT + PIC + PIT 100Hz + 上下文切换，3 任务并发）
 - [x] Build 006：NGFS 文件系统（64KB RAM disk，超级块 + inode + 位图，完整 CRUD）
-- [ ] Build 007：用户态与系统调用（ring 3 + syscall 门）
+- [x] Build 007：Ring 3 用户态 + int 0x80 系统调用（GDT 用户段 + TSS + 系统调用门）
+- [ ] Build 008：用户态进程隔离（独立页目录 + 系统调用参数校验）

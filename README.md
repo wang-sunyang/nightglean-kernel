@@ -6,9 +6,9 @@
 
 A next-generation OS kernel, built from the very first line of assembly.
 
-[![Build 006](docs/build-006-screenshot.png)](docs/build-006-screenshot.png)
+[![Build 007](docs/build-007-screenshot.png)](docs/build-007-screenshot.png)
 
-*Build 006 running in QEMU — NGFS filesystem on a 64KB RAM disk (format/create/write/read/delete all verified), with three preemptive tasks still running concurrently.*
+*Build 007 running in QEMU — a ring 3 user program calls the kernel via `int 0x80` system calls, then the kernel resumes and launches preemptive multitasking.*
 
 ## Status
 
@@ -21,6 +21,7 @@ A next-generation OS kernel, built from the very first line of assembly.
 - [x] Kernel heap — `kmalloc`/`kfree`, first-fit with block coalescing
 - [x] Preemptive scheduler — IDT + PIC + PIT @ 100Hz, round-robin context switch
 - [x] NGFS filesystem — 64KB RAM disk, superblock + inodes + bitmap, full CRUD
+- [x] Ring 3 user mode + `int 0x80` system calls (GDT user segments, TSS, syscall gate)
 
 ## Quick Start
 
@@ -46,11 +47,14 @@ NGFS (nightglean File System) on 64KB RAM disk:
     README.TXT  52 bytes
     KERNEL.LOG  59 bytes
   delete KERNEL.LOG -> lookup = 0 (0=gone), free = 125
-LIVE TASK COUNTERS (preemptive, watch all three advance):
+CR0 = 0x00000011  (PG=1, PE=1) | NGFS + PMM + Heap OK
+
+RING 3 USER-MODE PROGRAM (via int 0x80 syscalls):
+Hello from RING 3 (user mode) via int 0x80 syscall!
+LIVE TASK COUNTERS (preemptive, ring0 kernel tasks):
   [A] counter: 96       << running
   [B] counter: 96       << running
   [C] counter: 96       << running
-CR0 = 0x00000011  (PG=1, PE=1) | NGFS + PMM + Heap + Sched all OK
 ```
 
 ## Architecture
@@ -68,14 +72,21 @@ kernel_entry.asm (32-bit) -> kernel.c
   │ 1. setup_paging(): 32 page tables, identity-map 128MB, CR3 + CR0.PG
   │ 2. pmm_init(): bitmap allocator over E820 RAM regions
   │ 3. heap_init(): first-fit kernel heap on top of PMM pages
-  │ 4. sched_init(): IDT + PIC remap + PIT @ 100Hz
-  │ 5. fs_init(): allocate 16 PMM pages as RAM disk, format NGFS
-  │ 6. self-test: create/write/read/ls/delete files, verify data
-  │ 7. create 3 tasks, each with its own 4KB stack + register frame
-  │ 8. sched_start(): iret into task 0; timer IRQ drives round-robin
+  │ 4. fs_init(): allocate 16 PMM pages as RAM disk, format NGFS
+  │ 5. self-test: create/write/read/ls/delete files, verify data
+  │ 6. gdt_install(): kernel+user segments (DPL3) + TSS
+  │ 7. syscall_init(): int 0x80 DPL3 gate, then lidt
+  │ 8. switch_to_user(): iret into ring 3 user program
+  │    -> user calls SYS_PRINT (int 0x80) -> kernel writes to VGA
+  │    -> user calls SYS_EXIT -> kernel resumes in ring 0
+  │ 9. kernel_boot_tasks(): sched_init() (IDT+PIC+PIT), create 3 tasks,
+  │    sched_start(): iret into task 0; timer IRQ drives round-robin
   │
   │  On each timer tick: irq0_stub saves full register frame,
   │  timer_isr() picks next task, swap ESP, popad + iret resumes it.
+  │
+  │  NOTE: PDE and PTE both need U/S bit set for ring-3 memory access;
+  │  user mode runs with IF=0 until the PIC is remapped in sched_init().
 ```
 
 ## Repository Layout
@@ -91,6 +102,9 @@ nightglean-kernel/
 │   ├── interrupt.asm      # IDT flush, IRQ0 stub, task switch primitives
 │   ├── sched.c / sched.h  # IDT/PIC/PIT + round-robin scheduler
 │   ├── fs.c / fs.h        # NGFS filesystem on RAM disk
+│   ├── gdt.c / gdt.h      # GDT with user segments + TSS
+│   ├── syscall.c / .h     # int 0x80 dispatcher + ring3 launcher
+│   ├── syscall_asm.asm    # Syscall stub + ring3 user program
 │   └── linker.ld          # Linker script (kernel at 0x10000, exports _kernel_end)
 ├── docs/                  # VISION + build screenshots
 ├── Makefile
@@ -112,6 +126,8 @@ nightglean-kernel/
 | Timer | 8253/8254 PIT @ 100Hz |
 | Scheduler | Preemptive round-robin, software context switch |
 | Filesystem | NGFS — RAM disk, superblock + inodes + bitmap |
+| Privileges | Ring 0 kernel + ring 3 user (GDT DPL3 segments) |
+| System calls | `int 0x80` gate → dispatch (SYS_PRINT, SYS_GETPID, SYS_EXIT) |
 | Test environment | QEMU |
 | Initial architecture | x86 (RISC-V / ARM planned) |
 
@@ -125,6 +141,7 @@ nightglean-kernel/
 | 004 | 2026-12-09 | PMM bitmap allocator + kernel heap — alloc/free tests pass |
 | 005 | 2026-12-10 | Preemptive round-robin scheduler — 3 tasks, PIT-driven context switch |
 | 006 | 2026-12-10 | NGFS filesystem — 64KB RAM disk, full create/write/read/delete CRUD |
+| 007 | 2026-12-10 | Ring 3 user mode + `int 0x80` syscalls — user/kernel privilege separation |
 
 ## Vision
 

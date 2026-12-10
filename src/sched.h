@@ -24,6 +24,10 @@ struct task {
     int used;
 };
 
+/* Install an IDT gate and load the IDT (for the syscall DPL3 gate). */
+void idt_set_gate(int num, unsigned int base, unsigned short sel, unsigned char flags);
+void idt_load(void);
+
 /* Initialize IDT, PIC, PIT and the scheduler. Call once from kernel_main. */
 void sched_init(void);
 

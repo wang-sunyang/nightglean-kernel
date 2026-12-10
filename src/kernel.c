@@ -1,6 +1,6 @@
 /* ============================================================
  *  nightglean kernel - C kernel core
- *  Build 006: NGFS filesystem on RAM disk + preemptive multitasking
+ *  Build 007: Ring 3 user mode + system calls
  *
  *  No standard library. Direct VGA text buffer access at 0xB8000.
  *  VGA text mode: 80 columns x 25 rows, each cell = 2 bytes
@@ -12,6 +12,8 @@
 #include "heap.h"
 #include "sched.h"
 #include "fs.h"
+#include "gdt.h"
+#include "syscall.h"
 
 /* VGA text buffer pointer */
 static volatile unsigned short *vga = (volatile unsigned short *)0xB8000;
@@ -130,10 +132,16 @@ static unsigned int setup_paging(void)
     for (int t = 0; t < 32; t++) {
         for (int i = 0; i < 1024; i++) {
             unsigned long long phys = (unsigned long long)t * 0x400000ULL + (unsigned long long)i * 4096;
-            page_tables[t][i] = (unsigned int)phys | 0x03;
+            /* 0x07 = Present + ReadWrite + User/Supervisor.
+             * The U/S bit is required so ring 3 can access user code/data
+             * and its stack; without it any ring-3 memory access #PFs. */
+            page_tables[t][i] = (unsigned int)phys | 0x07;
         }
-        /* PDE t points to page_tables[t] (physical address = virtual, identity) */
-        page_directory[t] = (unsigned int)(unsigned long)page_tables[t] | 0x03;
+        /* PDE t points to page_tables[t] (physical = virtual, identity).
+         * CRITICAL: PDE also needs the U/S bit (0x07)!  Effective user
+         * access permission is PDE.US AND PTE.US; a supervisor-only PDE
+         * makes every ring-3 access #PF even when the PTE allows user. */
+        page_directory[t] = (unsigned int)(unsigned long)page_tables[t] | 0x07;
     }
 
     /* Load CR3 with the physical address of the page directory */
@@ -203,6 +211,9 @@ static void show_e820_entries(void)
     }
 }
 
+/* Forward declarations */
+static void syscall_print_fn(const char *str, unsigned int len);
+
 /* ------------------------------------------------------------
  *  Demo tasks: three independent tasks each printing its own
  *  counter on a different screen row.  The preemptive scheduler
@@ -213,9 +224,9 @@ static void task_alpha(void)
 {
     unsigned int n = 0;
     for (;;) {
-        int col = print_at_ret(17, 4, "  [A] counter: ", COLOR_GREEN_ON_BLACK);
-        print_dec(17, col, n++, COLOR_GREEN_ON_BLACK);
-        print_at(17, 40, "<< running", COLOR_GREEN_ON_BLACK);
+        int col = print_at_ret(21, 4, "  [A] counter: ", COLOR_GREEN_ON_BLACK);
+        print_dec(21, col, n++, COLOR_GREEN_ON_BLACK);
+        print_at(21, 40, "<< running", COLOR_GREEN_ON_BLACK);
         __asm__ volatile ("sti; hlt");  /* enable IRQs, then yield until timer */
     }
 }
@@ -224,9 +235,9 @@ static void task_beta(void)
 {
     unsigned int n = 0;
     for (;;) {
-        int col = print_at_ret(18, 4, "  [B] counter: ", COLOR_LIGHT_BLUE);
-        print_dec(18, col, n++, COLOR_LIGHT_BLUE);
-        print_at(18, 40, "<< running", COLOR_LIGHT_BLUE);
+        int col = print_at_ret(22, 4, "  [B] counter: ", COLOR_LIGHT_BLUE);
+        print_dec(22, col, n++, COLOR_LIGHT_BLUE);
+        print_at(22, 40, "<< running", COLOR_LIGHT_BLUE);
         __asm__ volatile ("sti; hlt");
     }
 }
@@ -235,9 +246,9 @@ static void task_gamma(void)
 {
     unsigned int n = 0;
     for (;;) {
-        int col = print_at_ret(19, 4, "  [C] counter: ", COLOR_YELLOW);
-        print_dec(19, col, n++, COLOR_YELLOW);
-        print_at(19, 40, "<< running", COLOR_YELLOW);
+        int col = print_at_ret(23, 4, "  [C] counter: ", COLOR_YELLOW);
+        print_dec(23, col, n++, COLOR_YELLOW);
+        print_at(23, 40, "<< running", COLOR_YELLOW);
         __asm__ volatile ("sti; hlt");
     }
 }
@@ -252,7 +263,7 @@ void kernel_main(void)
     /* --- Header --- */
     print_at(0, 0, "================================================================================", COLOR_CYAN_ON_BLACK);
     print_at(1, 8, "  nightglean kernel", COLOR_GREEN_ON_BLACK);
-    print_at(2, 8, "  Build 006 - NGFS FILESYSTEM + PREEMPTIVE MULTITASKING", COLOR_GREEN_ON_BLACK);
+    print_at(2, 8, "  Build 007 - RING 3 USER MODE + SYSTEM CALLS", COLOR_GREEN_ON_BLACK);
     print_at(3, 0, "================================================================================", COLOR_CYAN_ON_BLACK);
 
     /* --- Set up the machine --- */
@@ -319,23 +330,56 @@ void kernel_main(void)
     col = print_at_ret(14, col, " (0=gone), free = ", COLOR_WHITE_ON_BLACK);
     col = print_dec(14, col, fs_free_blocks(), COLOR_LIGHT_BLUE);
 
-    print_at(15, 4, "LIVE TASK COUNTERS (preemptive, watch all three advance):", COLOR_CYAN_ON_BLACK);
-
     /* --- Show current CR0 for verification --- */
     unsigned int cr0 = read_cr0();
-    print_at(21, 4, "CR0 = 0x", COLOR_WHITE_ON_BLACK);
-    print_hex32(21, 12, cr0, COLOR_LIGHT_BLUE);
-    print_at(21, 22, "  (PG=1, PE=1) | NGFS + PMM + Heap + Sched all OK", COLOR_LIGHT_BLUE);
+    print_at(16, 4, "CR0 = 0x", COLOR_WHITE_ON_BLACK);
+    print_hex32(16, 12, cr0, COLOR_LIGHT_BLUE);
+    print_at(16, 22, "  (PG=1, PE=1) | NGFS + PMM + Heap OK", COLOR_LIGHT_BLUE);
 
-    /* --- Create three tasks --- */
+    /* ============================================================
+     *  RING 3 USER MODE DEMO
+     *  Install full GDT (user segments + TSS), set up the int 0x80
+     *  syscall gate, then iret into a user-mode program that can
+     *  only talk to the kernel through system calls.
+     * ============================================================ */
+    print_at(18, 4, "RING 3 USER-MODE PROGRAM (via int 0x80 syscalls):", COLOR_CYAN_ON_BLACK);
+
+    gdt_install();                       /* kernel + user segments + TSS */
+    syscall_init();                      /* install int 0x80 DPL3 gate */
+    syscall_set_print(syscall_print_fn); /* user sys_print -> VGA output */
+    syscall_launch_user();               /* iret into ring 3; never returns here */
+
+    /* unreachable */
+    for (;;) { __asm__ volatile ("hlt"); }
+}
+
+/* ------------------------------------------------------------
+ *  Print callback for SYS_PRINT: render a user-supplied string
+ *  on the next line of the "user output" area.
+ * ------------------------------------------------------------ */
+static void syscall_print_fn(const char *str, unsigned int len)
+{
+    /* All user output on one dedicated line (row 19) so it never
+     * overlaps the task-counter area below. */
+    for (unsigned int i = 0; i < len && i < 70; i++) {
+        putchar_at(19, 4 + i, str[i], COLOR_GREEN_ON_BLACK);
+    }
+}
+
+/* ------------------------------------------------------------
+ *  Called by the SYS_EXIT handler after returning from ring 3.
+ *  Starts the preemptive multitasking demo (Build 005).
+ * ------------------------------------------------------------ */
+void kernel_boot_tasks(void)
+{
+    print_at(20, 4, "LIVE TASK COUNTERS (preemptive, ring0 kernel tasks):", COLOR_CYAN_ON_BLACK);
+
     sched_create_task(task_alpha);
     sched_create_task(task_beta);
     sched_create_task(task_gamma);
 
-    /* --- Initialize scheduler and jump into task 0 (never returns) --- */
     sched_init();
     sched_start();
 
-    /* unreachable */
     for (;;) { __asm__ volatile ("hlt"); }
 }

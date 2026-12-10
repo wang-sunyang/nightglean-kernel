@@ -47,7 +47,7 @@ struct idt_ptr {
 static struct idt_entry idt[256];
 static struct idt_ptr   idtp;
 
-static void idt_set_gate(int num, unsigned int base, unsigned short sel, unsigned char flags)
+void idt_set_gate(int num, unsigned int base, unsigned short sel, unsigned char flags)
 {
     idt[num].base_lo = base & 0xFFFF;
     idt[num].base_hi = (base >> 16) & 0xFFFF;
@@ -56,11 +56,17 @@ static void idt_set_gate(int num, unsigned int base, unsigned short sel, unsigne
     idt[num].flags   = flags;
 }
 
-static void idt_init(void)
+/* Load the IDT into the CPU (lidt). Exposed so the syscall gate can be
+ * installed and made live before the scheduler starts. */
+void idt_load(void)
 {
     idtp.limit = sizeof(idt) - 1;
     idtp.base  = (unsigned int)(unsigned long)idt;
+    idt_flush((unsigned int)(unsigned long)&idtp);
+}
 
+static void idt_init(void)
+{
     /* Default all entries to a halting exception stub */
     for (int i = 0; i < 256; i++) {
         idt_set_gate(i, (unsigned int)(unsigned long)exception_stub, 0x08, 0x8E);
@@ -68,7 +74,7 @@ static void idt_init(void)
     /* IRQ0 -> vector 32 -> our timer stub */
     idt_set_gate(32, (unsigned int)(unsigned long)irq0_stub, 0x08, 0x8E);
 
-    idt_flush((unsigned int)(unsigned long)&idtp);
+    idt_load();
 }
 
 /* ------------------------------------------------------------
