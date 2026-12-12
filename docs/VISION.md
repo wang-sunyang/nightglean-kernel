@@ -26,4 +26,5 @@
 - [x] Build 005：抢占式轮转调度（IDT + PIC + PIT 100Hz + 上下文切换，3 任务并发）
 - [x] Build 006：NGFS 文件系统（64KB RAM disk，超级块 + inode + 位图，完整 CRUD）
 - [x] Build 007：Ring 3 用户态 + int 0x80 系统调用（GDT 用户段 + TSS + 系统调用门）
-- [ ] Build 008：用户态进程隔离（独立页目录 + 系统调用参数校验）
+- [x] Build 008：进程隔离（U/S 分页：内核页 supervisor-only + 系统调用参数校验）
+- [ ] Build 009：多进程 + 独立页目录（每进程独立 CR3 地址空间）

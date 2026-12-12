@@ -6,9 +6,9 @@
 
 A next-generation OS kernel, built from the very first line of assembly.
 
-[![Build 007](docs/build-007-screenshot.png)](docs/build-007-screenshot.png)
+[![Build 008](docs/build-008-screenshot.png)](docs/build-008-screenshot.png)
 
-*Build 007 running in QEMU — a ring 3 user program calls the kernel via `int 0x80` system calls, then the kernel resumes and launches preemptive multitasking.*
+*Build 008 running in QEMU — ring 3 isolation via U/S paging bits plus syscall argument validation: a kernel-address pointer (0xB8000) passed to a syscall is rejected.*
 
 ## Status
 
@@ -22,6 +22,7 @@ A next-generation OS kernel, built from the very first line of assembly.
 - [x] Preemptive scheduler — IDT + PIC + PIT @ 100Hz, round-robin context switch
 - [x] NGFS filesystem — 64KB RAM disk, superblock + inodes + bitmap, full CRUD
 - [x] Ring 3 user mode + `int 0x80` system calls (GDT user segments, TSS, syscall gate)
+- [x] Process isolation — U/S paging (kernel pages supervisor-only) + syscall argument validation
 
 ## Quick Start
 
@@ -49,8 +50,9 @@ NGFS (nightglean File System) on 64KB RAM disk:
   delete KERNEL.LOG -> lookup = 0 (0=gone), free = 125
 CR0 = 0x00000011  (PG=1, PE=1) | NGFS + PMM + Heap OK
 
-RING 3 USER-MODE PROGRAM (via int 0x80 syscalls):
-Hello from RING 3 (user mode) via int 0x80 syscall!
+RING 3 ISOLATED USER (U/S paging + syscall arg check):
+OK  user says: hello from RING 3 via int 0x80!
+OK  kernel ptr 0xB8000 REJECTED - isolation WORKS!
 LIVE TASK COUNTERS (preemptive, ring0 kernel tasks):
   [A] counter: 96       << running
   [B] counter: 96       << running
@@ -87,6 +89,13 @@ kernel_entry.asm (32-bit) -> kernel.c
   │
   │  NOTE: PDE and PTE both need U/S bit set for ring-3 memory access;
   │  user mode runs with IF=0 until the PIC is remapped in sched_init().
+  │
+  │  Build 008 ISOLATION:
+  │  - Kernel pages (code/data/VGA/kernel-stack/page-tables): U/S=0
+  │    => any ring-3 access raises #PF (hardware-enforced boundary).
+  │  - Only user code/string/stack pages are U/S=1.
+  │  - SYS_PRINT validates EBX buffer is inside a user page; passing
+  │    0xB8000 (VGA) returns 0xFFFFFFFE without dereferencing it.
 ```
 
 ## Repository Layout
@@ -128,6 +137,7 @@ nightglean-kernel/
 | Filesystem | NGFS — RAM disk, superblock + inodes + bitmap |
 | Privileges | Ring 0 kernel + ring 3 user (GDT DPL3 segments) |
 | System calls | `int 0x80` gate → dispatch (SYS_PRINT, SYS_GETPID, SYS_EXIT) |
+| Isolation | U/S paging (kernel supervisor-only) + syscall arg validation |
 | Test environment | QEMU |
 | Initial architecture | x86 (RISC-V / ARM planned) |
 
@@ -142,6 +152,7 @@ nightglean-kernel/
 | 005 | 2026-12-10 | Preemptive round-robin scheduler — 3 tasks, PIT-driven context switch |
 | 006 | 2026-12-10 | NGFS filesystem — 64KB RAM disk, full create/write/read/delete CRUD |
 | 007 | 2026-12-10 | Ring 3 user mode + `int 0x80` syscalls — user/kernel privilege separation |
+| 008 | 2026-12-12 | Process isolation — U/S paging + syscall argument validation |
 
 ## Vision
 

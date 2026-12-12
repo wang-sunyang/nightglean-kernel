@@ -6,9 +6,9 @@
 
 🌐 **语言**: [English](README.md) | **简体中文**
 
-[![Build 007](docs/build-007-screenshot.png)](docs/build-007-screenshot.png)
+[![Build 008](docs/build-008-screenshot.png)](docs/build-008-screenshot.png)
 
-*Build 007 在 QEMU 中运行——ring 3 用户程序通过 `int 0x80` 系统调用请求内核服务，随后内核恢复并启动抢占式多任务。*
+*Build 008 在 QEMU 中运行——通过 U/S 分页位 + 系统调用参数校验实现 ring 3 隔离：传入内核地址（0xB8000）的系统调用被拒绝。*
 
 ## 当前状态
 
@@ -22,6 +22,7 @@
 - [x] 抢占式调度器——IDT + PIC + PIT @ 100Hz，轮转上下文切换
 - [x] NGFS 文件系统——64KB RAM disk，超级块 + inode + 位图，完整 CRUD
 - [x] Ring 3 用户态 + `int 0x80` 系统调用（GDT 用户段、TSS、系统调用门）
+- [x] 进程隔离——U/S 分页（内核页仅 supervisor 可访问）+ 系统调用参数校验
 
 ## 快速开始
 
@@ -49,8 +50,9 @@ NGFS (nightglean File System) on 64KB RAM disk:
   delete KERNEL.LOG -> lookup = 0 (0=gone), free = 125
 CR0 = 0x00000011  (PG=1, PE=1) | NGFS + PMM + Heap OK
 
-RING 3 USER-MODE PROGRAM (via int 0x80 syscalls):
-Hello from RING 3 (user mode) via int 0x80 syscall!
+RING 3 ISOLATED USER (U/S paging + syscall arg check):
+OK  user says: hello from RING 3 via int 0x80!
+OK  kernel ptr 0xB8000 REJECTED - isolation WORKS!
 LIVE TASK COUNTERS (preemptive, ring0 kernel tasks):
   [A] counter: 96       << running
   [B] counter: 96       << running
@@ -87,6 +89,13 @@ kernel_entry.asm (32 位) -> kernel.c
   │
   │  注意：PDE 和 PTE 都必须设 U/S 位，用户态内存访问才合法；
   │  用户态在 PIC 重映射前以 IF=0 运行。
+  │
+  │  Build 008 隔离：
+  │  - 内核页（代码/数据/VGA/内核栈/页表）：U/S=0
+  │    → 用户态任何访问触发 #PF（硬件强制边界）。
+  │  - 仅用户代码/字符串/栈页为 U/S=1。
+  │  - SYS_PRINT 校验 EBX 缓冲区必须在用户页内；传入 0xB8000
+  │    （VGA）返回 0xFFFFFFFE，不解引用非法指针。
 ```
 
 ## 仓库结构
@@ -128,6 +137,7 @@ nightglean-kernel/
 | 文件系统 | NGFS——RAM disk，超级块 + inode + 位图 |
 | 特权级 | Ring 0 内核 + Ring 3 用户（GDT DPL3 段） |
 | 系统调用 | `int 0x80` 门 → 分发（SYS_PRINT、SYS_GETPID、SYS_EXIT） |
+| 隔离 | U/S 分页（内核页仅 supervisor）+ 系统调用参数校验 |
 | 测试环境 | QEMU |
 | 初始架构 | x86（规划支持 RISC-V / ARM） |
 
@@ -142,6 +152,7 @@ nightglean-kernel/
 | 005 | 2026-12-10 | 抢占式轮转调度器——3 任务，PIT 驱动上下文切换 |
 | 006 | 2026-12-10 | NGFS 文件系统——64KB RAM disk，完整创建/写入/读取/删除 |
 | 007 | 2026-12-10 | Ring 3 用户态 + `int 0x80` 系统调用——用户/内核特权隔离 |
+| 008 | 2026-12-12 | 进程隔离——U/S 分页 + 系统调用参数校验 |
 
 ## 愿景
 

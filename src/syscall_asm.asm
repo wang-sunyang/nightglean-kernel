@@ -78,12 +78,34 @@ syscall_stub:
 ;  It only asks the kernel for services via int 0x80.
 ; ------------------------------------------------------------
 user_program:
-    ; --- sys_print("Hello from RING 3 via int 0x80!", len) ---
+    ; --- TEST 1: legitimate syscall with a user-space pointer ---
     mov eax, 0                      ; SYS_PRINT
     mov ebx, msg_ring3
     mov ecx, msg_ring3_len
     int 0x80
 
+    ; --- TEST 2: ILLEGAL syscall - pass a KERNEL address (VGA 0xB8000).
+    ; The kernel's argument validator must REJECT this.  If isolation is
+    ; working, EAX comes back 0xFFFFFFFE and nothing is printed from VGA.
+    mov eax, 0                      ; SYS_PRINT
+    mov ebx, 0xB8000                ; kernel VGA address (forbidden!)
+    mov ecx, 8
+    int 0x80
+    cmp eax, 0xFFFFFFFE             ; did the kernel reject it?
+    jne .unsafe                     ; NO -> isolation FAILED
+    mov eax, 0                      ; print "kernel ptr REJECTED (isolated)"
+    mov ebx, msg_rejected
+    mov ecx, msg_rejected_len
+    int 0x80
+    jmp .done
+
+.unsafe:
+    mov eax, 0
+    mov ebx, msg_unsafe
+    mov ecx, msg_unsafe_len
+    int 0x80
+
+.done:
     ; --- sys_exit(0) -> back to kernel ---
     mov eax, 2                      ; SYS_EXIT
     xor ebx, ebx
@@ -92,5 +114,9 @@ user_program:
     hlt                             ; never reached
 
 section .rodata
-msg_ring3:   db "Hello from RING 3 (user mode) via int 0x80 syscall!", 0
-msg_ring3_len: equ 51
+msg_ring3:   db "OK  user says: hello from RING 3 via int 0x80!", 0
+msg_ring3_len: equ 46
+msg_rejected: db "OK  kernel ptr 0xB8000 REJECTED - isolation WORKS!", 0
+msg_rejected_len: equ 50
+msg_unsafe:  db "FAIL illegal kernel pointer was accepted!", 0
+msg_unsafe_len: equ 41

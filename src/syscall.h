@@ -1,6 +1,6 @@
 /* ============================================================
  *  nightglean kernel - System call interface
- *  Build 007: Ring 3 user mode
+ *  Build 008: Process isolation + syscall argument validation
  *
  *  User <-> kernel ABI:
  *    EAX = syscall number
@@ -17,6 +17,19 @@
 #define SYS_PRINT   0          /* EBX = char* str, ECX = length */
 #define SYS_GETPID  1          /* returns current task id */
 #define SYS_EXIT    2          /* EBX = exit code - do not return */
+
+/* --- User address-space layout (Build 008 isolation) ---
+ * Pages flagged U/S=1 (ring 3 may access), everything else U/S=0.
+ * The user demo program is linked at 0x10000, its strings at 0x11000,
+ * and its stack at 0x94000. */
+#define USER_CODE_PAGE   0x10000u
+#define USER_DATA_PAGE   0x11000u
+#define USER_STACK_BASE  0x93000u
+#define USER_STACK_TOP   0x95000u
+
+/* Validate that [ptr, ptr+len) lies entirely within user-accessible pages.
+ * Returns 1 if valid, 0 if the pointer escapes into kernel space. */
+int syscall_valid_user_range(unsigned int ptr, unsigned int len);
 
 /* Install the int 0x80 gate in the IDT (must be called after idt_init). */
 void syscall_init(void);

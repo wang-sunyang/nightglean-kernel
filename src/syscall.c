@@ -29,12 +29,35 @@ void syscall_init(void)
     idt_load();
 }
 
+/* Build 008: validate that a userspace-supplied buffer really belongs to
+ * the user address space.  Prevents ring 3 from tricking the kernel into
+ * reading/writing arbitrary kernel memory through a syscall. */
+int syscall_valid_user_range(unsigned int ptr, unsigned int len)
+{
+    if (len == 0) return 1;
+    unsigned int end = ptr + len;
+    if (end < ptr) return 0;                    /* overflow */
+
+    /* Every byte must lie inside one of the whitelisted user pages. */
+    int in_code  = (ptr >= USER_CODE_PAGE   && end <= USER_CODE_PAGE   + 0x1000);
+    int in_data  = (ptr >= USER_DATA_PAGE   && end <= USER_DATA_PAGE   + 0x1000);
+    int in_stack = (ptr >= USER_STACK_BASE  && end <= USER_STACK_TOP);
+
+    return (in_code || in_data || in_stack) ? 1 : 0;
+}
+
 unsigned int syscall_dispatch(unsigned int num, unsigned int a,
                               unsigned int b, unsigned int c)
 {
     (void)c;
     switch (num) {
     case SYS_PRINT:
+        /* Reject pointers that escape the user address space.  Returning
+         * 0xFFFFFFFF signals an error to the caller without dereferencing
+         * the bad pointer (which could be VGA, kernel data, or a page table). */
+        if (!syscall_valid_user_range(a, b)) {
+            return 0xFFFFFFFEu;                 /* EINVAL-ish */
+        }
         if (kprint) kprint((const char *)a, b);
         return b;
 

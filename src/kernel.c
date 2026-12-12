@@ -128,20 +128,35 @@ static unsigned int setup_paging(void)
     }
 
     /* Build 32 page tables: each covers 4MB, total 128MB identity mapping.
-     * Flags 0x03 = Present(1) + ReadWrite(1) */
+     * Build 008: PROCESS ISOLATION via the U/S (User/Supervisor) bit.
+     *   - Kernel pages (code, data, VGA, kernel stack, page tables): U/S=0
+     *     -> ring 3 touching them raises #PF (hardware-enforced isolation).
+     *   - Only the demo's user pages get U/S=1 -> ring 3 can run there.
+     *
+     * Effective user access = PDE.US AND PTE.US, so PDE[0] must keep U/S=1
+     * while we differentiate per-page in the PTEs. */
     for (int t = 0; t < 32; t++) {
         for (int i = 0; i < 1024; i++) {
             unsigned long long phys = (unsigned long long)t * 0x400000ULL + (unsigned long long)i * 4096;
-            /* 0x07 = Present + ReadWrite + User/Supervisor.
-             * The U/S bit is required so ring 3 can access user code/data
-             * and its stack; without it any ring-3 memory access #PFs. */
-            page_tables[t][i] = (unsigned int)phys | 0x07;
+            unsigned int vaddr = (unsigned int)phys;
+            /* Default: Present + ReadWrite, SUPERVISOR only (0x03). */
+            unsigned int flags = 0x03;
+
+            /* Promote only the ring-3 demo's pages to user-accessible (0x07):
+             *   user code 0x10000, user string data 0x11000,
+             *   user stack 0x93000 & 0x94000. */
+            if (vaddr == USER_CODE_PAGE  ||
+                vaddr == USER_DATA_PAGE  ||
+                vaddr == USER_STACK_BASE ||
+                vaddr == USER_STACK_TOP - 0x1000) {
+                flags = 0x07;
+            }
+            page_tables[t][i] = (unsigned int)phys | flags;
         }
-        /* PDE t points to page_tables[t] (physical = virtual, identity).
-         * CRITICAL: PDE also needs the U/S bit (0x07)!  Effective user
-         * access permission is PDE.US AND PTE.US; a supervisor-only PDE
-         * makes every ring-3 access #PF even when the PTE allows user. */
-        page_directory[t] = (unsigned int)(unsigned long)page_tables[t] | 0x07;
+        /* PDE t points to page_tables[t]; PDE[0] needs U/S=1 so the per-page
+         * U/S bits in table 0 take effect for ring 3.  Others stay supervisor. */
+        page_directory[t] = (unsigned int)(unsigned long)page_tables[t] |
+                            (t == 0 ? 0x07 : 0x03);
     }
 
     /* Load CR3 with the physical address of the page directory */
@@ -224,9 +239,9 @@ static void task_alpha(void)
 {
     unsigned int n = 0;
     for (;;) {
-        int col = print_at_ret(21, 4, "  [A] counter: ", COLOR_GREEN_ON_BLACK);
-        print_dec(21, col, n++, COLOR_GREEN_ON_BLACK);
-        print_at(21, 40, "<< running", COLOR_GREEN_ON_BLACK);
+        int col = print_at_ret(22, 4, "  [A] counter: ", COLOR_GREEN_ON_BLACK);
+        print_dec(22, col, n++, COLOR_GREEN_ON_BLACK);
+        print_at(22, 40, "<< running", COLOR_GREEN_ON_BLACK);
         __asm__ volatile ("sti; hlt");  /* enable IRQs, then yield until timer */
     }
 }
@@ -235,9 +250,9 @@ static void task_beta(void)
 {
     unsigned int n = 0;
     for (;;) {
-        int col = print_at_ret(22, 4, "  [B] counter: ", COLOR_LIGHT_BLUE);
-        print_dec(22, col, n++, COLOR_LIGHT_BLUE);
-        print_at(22, 40, "<< running", COLOR_LIGHT_BLUE);
+        int col = print_at_ret(23, 4, "  [B] counter: ", COLOR_LIGHT_BLUE);
+        print_dec(23, col, n++, COLOR_LIGHT_BLUE);
+        print_at(23, 40, "<< running", COLOR_LIGHT_BLUE);
         __asm__ volatile ("sti; hlt");
     }
 }
@@ -246,9 +261,9 @@ static void task_gamma(void)
 {
     unsigned int n = 0;
     for (;;) {
-        int col = print_at_ret(23, 4, "  [C] counter: ", COLOR_YELLOW);
-        print_dec(23, col, n++, COLOR_YELLOW);
-        print_at(23, 40, "<< running", COLOR_YELLOW);
+        int col = print_at_ret(24, 4, "  [C] counter: ", COLOR_YELLOW);
+        print_dec(24, col, n++, COLOR_YELLOW);
+        print_at(24, 40, "<< running", COLOR_YELLOW);
         __asm__ volatile ("sti; hlt");
     }
 }
@@ -263,7 +278,7 @@ void kernel_main(void)
     /* --- Header --- */
     print_at(0, 0, "================================================================================", COLOR_CYAN_ON_BLACK);
     print_at(1, 8, "  nightglean kernel", COLOR_GREEN_ON_BLACK);
-    print_at(2, 8, "  Build 007 - RING 3 USER MODE + SYSTEM CALLS", COLOR_GREEN_ON_BLACK);
+    print_at(2, 8, "  Build 008 - RING 3 ISOLATION + SYSCALL VALIDATION", COLOR_GREEN_ON_BLACK);
     print_at(3, 0, "================================================================================", COLOR_CYAN_ON_BLACK);
 
     /* --- Set up the machine --- */
@@ -342,7 +357,7 @@ void kernel_main(void)
      *  syscall gate, then iret into a user-mode program that can
      *  only talk to the kernel through system calls.
      * ============================================================ */
-    print_at(18, 4, "RING 3 USER-MODE PROGRAM (via int 0x80 syscalls):", COLOR_CYAN_ON_BLACK);
+    print_at(18, 4, "RING 3 ISOLATED USER (U/S paging + syscall arg check):", COLOR_CYAN_ON_BLACK);
 
     gdt_install();                       /* kernel + user segments + TSS */
     syscall_init();                      /* install int 0x80 DPL3 gate */
@@ -357,13 +372,15 @@ void kernel_main(void)
  *  Print callback for SYS_PRINT: render a user-supplied string
  *  on the next line of the "user output" area.
  * ------------------------------------------------------------ */
+static int user_print_row = 19;
 static void syscall_print_fn(const char *str, unsigned int len)
 {
-    /* All user output on one dedicated line (row 19) so it never
-     * overlaps the task-counter area below. */
+    /* User syscall output goes to the user-output area (rows 19-20),
+     * safely above the task-counter area. One syscall = one line. */
     for (unsigned int i = 0; i < len && i < 70; i++) {
-        putchar_at(19, 4 + i, str[i], COLOR_GREEN_ON_BLACK);
+        putchar_at(user_print_row, 4 + i, str[i], COLOR_GREEN_ON_BLACK);
     }
+    user_print_row++;
 }
 
 /* ------------------------------------------------------------
@@ -372,7 +389,7 @@ static void syscall_print_fn(const char *str, unsigned int len)
  * ------------------------------------------------------------ */
 void kernel_boot_tasks(void)
 {
-    print_at(20, 4, "LIVE TASK COUNTERS (preemptive, ring0 kernel tasks):", COLOR_CYAN_ON_BLACK);
+    print_at(21, 4, "LIVE TASK COUNTERS (preemptive, ring0 kernel tasks):", COLOR_CYAN_ON_BLACK);
 
     sched_create_task(task_alpha);
     sched_create_task(task_beta);
