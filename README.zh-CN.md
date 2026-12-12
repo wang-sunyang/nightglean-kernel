@@ -6,9 +6,9 @@
 
 🌐 **语言**: [English](README.md) | **简体中文**
 
-[![Build 008](docs/build-008-screenshot.png)](docs/build-008-screenshot.png)
+[![Build 009](docs/build-009-screenshot.png)](docs/build-009-screenshot.png)
 
-*Build 008 在 QEMU 中运行——通过 U/S 分页位 + 系统调用参数校验实现 ring 3 隔离：传入内核地址（0xB8000）的系统调用被拒绝。*
+*Build 009 在 QEMU 中运行——两个进程各有独立 CR3 页目录，都访问虚拟地址 0x40000 却读到不同数据（'A' 和 'B'），证明地址空间相互独立。*
 
 ## 当前状态
 
@@ -23,6 +23,7 @@
 - [x] NGFS 文件系统——64KB RAM disk，超级块 + inode + 位图，完整 CRUD
 - [x] Ring 3 用户态 + `int 0x80` 系统调用（GDT 用户段、TSS、系统调用门）
 - [x] 进程隔离——U/S 分页（内核页仅 supervisor 可访问）+ 系统调用参数校验
+- [x] 多进程——独立 CR3 页目录，相同虚拟地址映射到不同物理数据
 
 ## 快速开始
 
@@ -50,9 +51,9 @@ NGFS (nightglean File System) on 64KB RAM disk:
   delete KERNEL.LOG -> lookup = 0 (0=gone), free = 125
 CR0 = 0x00000011  (PG=1, PE=1) | NGFS + PMM + Heap OK
 
-RING 3 ISOLATED USER (U/S paging + syscall arg check):
-OK  user says: hello from RING 3 via int 0x80!
-OK  kernel ptr 0xB8000 REJECTED - isolation WORKS!
+TWO PROCESSES, INDEPENDENT CR3 ADDRESS SPACES:
+A : my private page @0x40000 (independent CR3 space)
+B : my private page @0x40000 (independent CR3 space)
 LIVE TASK COUNTERS (preemptive, ring0 kernel tasks):
   [A] counter: 96       << running
   [B] counter: 96       << running
@@ -96,6 +97,14 @@ kernel_entry.asm (32 位) -> kernel.c
   │  - 仅用户代码/字符串/栈页为 U/S=1。
   │  - SYS_PRINT 校验 EBX 缓冲区必须在用户页内；传入 0xB8000
   │    （VGA）返回 0xFFFFFFFE，不解引用非法指针。
+  │
+  │  Build 009 多进程：
+  │  - process_init() 建立 2 个页目录，各有自己的 PDE[0] 页表；
+  │    其他 PDE 从内核复制（identity 内核映射）。
+  │  - 每个进程的私有数据页（虚拟 0x40000）映射到不同物理页（'A'/'B'）。
+  │  - 同一用户程序 + 同一虚拟地址，不同 CR3 → 读到不同数据。
+  │    SYS_EXIT → kernel_resume_after_user() 启动下一进程，
+  │    最后恢复内核 CR3 并启动多任务。
 ```
 
 ## 仓库结构
@@ -114,6 +123,7 @@ nightglean-kernel/
 │   ├── gdt.c / gdt.h      # 含用户段 + TSS 的 GDT
 │   ├── syscall.c / .h     # int 0x80 分发器 + ring3 启动器
 │   ├── syscall_asm.asm    # 系统调用桩 + ring3 用户程序
+│   ├── process.c / .h     # 每进程页目录（CR3 地址空间）
 │   └── linker.ld          # 链接脚本（内核位于 0x10000，导出 _kernel_end）
 ├── docs/                  # VISION + 各构建截图
 ├── Makefile
@@ -138,6 +148,7 @@ nightglean-kernel/
 | 特权级 | Ring 0 内核 + Ring 3 用户（GDT DPL3 段） |
 | 系统调用 | `int 0x80` 门 → 分发（SYS_PRINT、SYS_GETPID、SYS_EXIT） |
 | 隔离 | U/S 分页（内核页仅 supervisor）+ 系统调用参数校验 |
+| 多进程 | 每进程独立 CR3 页目录 |
 | 测试环境 | QEMU |
 | 初始架构 | x86（规划支持 RISC-V / ARM） |
 
@@ -153,6 +164,7 @@ nightglean-kernel/
 | 006 | 2026-12-10 | NGFS 文件系统——64KB RAM disk，完整创建/写入/读取/删除 |
 | 007 | 2026-12-10 | Ring 3 用户态 + `int 0x80` 系统调用——用户/内核特权隔离 |
 | 008 | 2026-12-12 | 进程隔离——U/S 分页 + 系统调用参数校验 |
+| 009 | 2026-12-12 | 多进程——独立 CR3 空间，相同虚拟地址读到不同数据 |
 
 ## 愿景
 

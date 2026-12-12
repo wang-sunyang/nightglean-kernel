@@ -27,4 +27,5 @@
 - [x] Build 006：NGFS 文件系统（64KB RAM disk，超级块 + inode + 位图，完整 CRUD）
 - [x] Build 007：Ring 3 用户态 + int 0x80 系统调用（GDT 用户段 + TSS + 系统调用门）
 - [x] Build 008：进程隔离（U/S 分页：内核页 supervisor-only + 系统调用参数校验）
-- [ ] Build 009：多进程 + 独立页目录（每进程独立 CR3 地址空间）
+- [x] Build 009：多进程 + 独立页目录（每进程独立 CR3 地址空间，同虚拟地址不同数据）
+- [ ] Build 010：抢占式进程调度（定时器驱动用户进程切换 + save/restore CR3）

@@ -6,9 +6,9 @@
 
 A next-generation OS kernel, built from the very first line of assembly.
 
-[![Build 008](docs/build-008-screenshot.png)](docs/build-008-screenshot.png)
+[![Build 009](docs/build-009-screenshot.png)](docs/build-009-screenshot.png)
 
-*Build 008 running in QEMU — ring 3 isolation via U/S paging bits plus syscall argument validation: a kernel-address pointer (0xB8000) passed to a syscall is rejected.*
+*Build 009 running in QEMU — two processes with independent CR3 page directories both read virtual address 0x40000, but see different data ('A' and 'B'), proving separate address spaces.*
 
 ## Status
 
@@ -23,6 +23,7 @@ A next-generation OS kernel, built from the very first line of assembly.
 - [x] NGFS filesystem — 64KB RAM disk, superblock + inodes + bitmap, full CRUD
 - [x] Ring 3 user mode + `int 0x80` system calls (GDT user segments, TSS, syscall gate)
 - [x] Process isolation — U/S paging (kernel pages supervisor-only) + syscall argument validation
+- [x] Multi-process — independent CR3 page directories, same virtual address → different physical data
 
 ## Quick Start
 
@@ -50,9 +51,9 @@ NGFS (nightglean File System) on 64KB RAM disk:
   delete KERNEL.LOG -> lookup = 0 (0=gone), free = 125
 CR0 = 0x00000011  (PG=1, PE=1) | NGFS + PMM + Heap OK
 
-RING 3 ISOLATED USER (U/S paging + syscall arg check):
-OK  user says: hello from RING 3 via int 0x80!
-OK  kernel ptr 0xB8000 REJECTED - isolation WORKS!
+TWO PROCESSES, INDEPENDENT CR3 ADDRESS SPACES:
+A : my private page @0x40000 (independent CR3 space)
+B : my private page @0x40000 (independent CR3 space)
 LIVE TASK COUNTERS (preemptive, ring0 kernel tasks):
   [A] counter: 96       << running
   [B] counter: 96       << running
@@ -96,6 +97,15 @@ kernel_entry.asm (32-bit) -> kernel.c
   │  - Only user code/string/stack pages are U/S=1.
   │  - SYS_PRINT validates EBX buffer is inside a user page; passing
   │    0xB8000 (VGA) returns 0xFFFFFFFE without dereferencing it.
+  │
+  │  Build 009 MULTI-PROCESS:
+  │  - process_init() builds 2 page directories, each with its own PDE[0]
+  │    page table; other PDEs copied from kernel (identity kernel map).
+  │  - Each process's private data page (virtual 0x40000) maps to a
+  │    DIFFERENT physical page ('A' / 'B').
+  │  - Same user program + same virtual address, different CR3 => different
+  │    data read. SYS_EXIT -> kernel_resume_after_user() launches next
+  │    process, then restores kernel CR3 and starts multitasking.
 ```
 
 ## Repository Layout
@@ -114,6 +124,7 @@ nightglean-kernel/
 │   ├── gdt.c / gdt.h      # GDT with user segments + TSS
 │   ├── syscall.c / .h     # int 0x80 dispatcher + ring3 launcher
 │   ├── syscall_asm.asm    # Syscall stub + ring3 user program
+│   ├── process.c / .h     # Per-process page directories (CR3 address spaces)
 │   └── linker.ld          # Linker script (kernel at 0x10000, exports _kernel_end)
 ├── docs/                  # VISION + build screenshots
 ├── Makefile
@@ -138,6 +149,7 @@ nightglean-kernel/
 | Privileges | Ring 0 kernel + ring 3 user (GDT DPL3 segments) |
 | System calls | `int 0x80` gate → dispatch (SYS_PRINT, SYS_GETPID, SYS_EXIT) |
 | Isolation | U/S paging (kernel supervisor-only) + syscall arg validation |
+| Multi-process | Independent CR3 page directories per process |
 | Test environment | QEMU |
 | Initial architecture | x86 (RISC-V / ARM planned) |
 
@@ -153,6 +165,7 @@ nightglean-kernel/
 | 006 | 2026-12-10 | NGFS filesystem — 64KB RAM disk, full create/write/read/delete CRUD |
 | 007 | 2026-12-10 | Ring 3 user mode + `int 0x80` syscalls — user/kernel privilege separation |
 | 008 | 2026-12-12 | Process isolation — U/S paging + syscall argument validation |
+| 009 | 2026-12-12 | Multi-process — independent CR3 spaces, same vaddr → different data |
 
 ## Vision
 

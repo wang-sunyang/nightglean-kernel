@@ -19,6 +19,7 @@ HEAP_O     := $(BUILD)/heap.o
 SCHED_O    := $(BUILD)/sched.o
 FS_O       := $(BUILD)/fs.o
 GDT_O      := $(BUILD)/gdt.o
+PROCESS_O  := $(BUILD)/process.o
 SYSCALL_C_O:= $(BUILD)/syscall.o
 KERNEL_ELF := $(BUILD)/kernel.elf
 KERNEL_BIN := $(BUILD)/kernel.bin
@@ -27,7 +28,7 @@ IMG        := $(BUILD)/nightglean.img
 CFLAGS := -m32 -ffreestanding -fno-builtin -fno-stack-protector -fno-pie -fno-pic \
           -Wall -Wextra -O2 -I src
 LDFLAGS := -m elf_i386 -T src/linker.ld --nostdlib -no-pie
-OBJS   := $(ENTRY_O) $(INTR_O) $(SYSCALL_O) $(KERNEL_O) $(PMM_O) $(HEAP_O) $(SCHED_O) $(FS_O) $(GDT_O) $(SYSCALL_C_O)
+OBJS   := $(ENTRY_O) $(INTR_O) $(SYSCALL_O) $(KERNEL_O) $(PMM_O) $(HEAP_O) $(SCHED_O) $(FS_O) $(GDT_O) $(PROCESS_O) $(SYSCALL_C_O)
 
 .PHONY: all run clean
 
@@ -74,11 +75,15 @@ $(FS_O): src/fs.c src/fs.h src/pmm.h | $(BUILD)
 
 $(GDT_O): src/gdt.c src/gdt.h | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
-	@echo "[10/10] gdt.c 已编译"
+	@echo "[10/11] gdt.c 已编译"
 
-$(SYSCALL_C_O): src/syscall.c src/syscall.h src/gdt.h src/sched.h | $(BUILD)
+$(PROCESS_O): src/process.c src/process.h src/pmm.h | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
-	@echo "[11/11] syscall.c 已编译"
+	@echo "[11/11] process.c 已编译"
+
+$(SYSCALL_C_O): src/syscall.c src/syscall.h src/gdt.h src/sched.h src/process.h | $(BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+	@echo "[12/12] syscall.c 已编译"
 
 $(KERNEL_ELF): $(OBJS) src/linker.ld
 	$(LD) $(LDFLAGS) -o $@ $(OBJS)

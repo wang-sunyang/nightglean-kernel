@@ -24,6 +24,7 @@
  * and its stack at 0x94000. */
 #define USER_CODE_PAGE   0x10000u
 #define USER_DATA_PAGE   0x11000u
+#define USER_DATA_PAGE2  0x12000u
 #define USER_STACK_BASE  0x93000u
 #define USER_STACK_TOP   0x95000u
 
@@ -50,5 +51,8 @@ extern void user_program(void);
 /* Launch the ring 3 demo. Never returns to the caller in the normal sense
  * (the user program eventually calls SYS_EXIT which jumps back to kernel). */
 void syscall_launch_user(void);
+
+/* Build 009: switch to process idx's CR3 and iret into the ring3 program. */
+void syscall_launch_process(int idx);
 
 #endif

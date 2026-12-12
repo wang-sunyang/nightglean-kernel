@@ -14,6 +14,7 @@
 #include "fs.h"
 #include "gdt.h"
 #include "syscall.h"
+#include "process.h"
 
 /* VGA text buffer pointer */
 static volatile unsigned short *vga = (volatile unsigned short *)0xB8000;
@@ -278,7 +279,7 @@ void kernel_main(void)
     /* --- Header --- */
     print_at(0, 0, "================================================================================", COLOR_CYAN_ON_BLACK);
     print_at(1, 8, "  nightglean kernel", COLOR_GREEN_ON_BLACK);
-    print_at(2, 8, "  Build 008 - RING 3 ISOLATION + SYSCALL VALIDATION", COLOR_GREEN_ON_BLACK);
+    print_at(2, 8, "  Build 009 - MULTI-PROCESS + INDEPENDENT CR3 SPACES", COLOR_GREEN_ON_BLACK);
     print_at(3, 0, "================================================================================", COLOR_CYAN_ON_BLACK);
 
     /* --- Set up the machine --- */
@@ -357,12 +358,13 @@ void kernel_main(void)
      *  syscall gate, then iret into a user-mode program that can
      *  only talk to the kernel through system calls.
      * ============================================================ */
-    print_at(18, 4, "RING 3 ISOLATED USER (U/S paging + syscall arg check):", COLOR_CYAN_ON_BLACK);
+    print_at(18, 4, "TWO PROCESSES, INDEPENDENT CR3 ADDRESS SPACES:", COLOR_CYAN_ON_BLACK);
 
     gdt_install();                       /* kernel + user segments + TSS */
     syscall_init();                      /* install int 0x80 DPL3 gate */
     syscall_set_print(syscall_print_fn); /* user sys_print -> VGA output */
-    syscall_launch_user();               /* iret into ring 3; never returns here */
+    process_init();                      /* build 2 process page directories */
+    syscall_launch_process(0);           /* iret into process 0; never returns here */
 
     /* unreachable */
     for (;;) { __asm__ volatile ("hlt"); }
@@ -384,7 +386,24 @@ static void syscall_print_fn(const char *str, unsigned int len)
 }
 
 /* ------------------------------------------------------------
- *  Called by the SYS_EXIT handler after returning from ring 3.
+ *  Build 009: after each process calls SYS_EXIT, decide what runs next.
+ *  Process 0 -> process 1 -> restore kernel PD -> multitasking demo.
+ * ------------------------------------------------------------ */
+static int next_process = 0;
+
+void kernel_resume_after_user(void)
+{
+    if (next_process < 2) {
+        int idx = next_process++;
+        syscall_launch_process(idx);         /* iret into ring3; never returns */
+    }
+
+    /* All processes done: restore the kernel page directory. */
+    __asm__ volatile ("mov %0, %%cr3" :: "r"(process_kernel_cr3()));
+    kernel_boot_tasks();
+}
+
+/* ------------------------------------------------------------
  *  Starts the preemptive multitasking demo (Build 005).
  * ------------------------------------------------------------ */
 void kernel_boot_tasks(void)

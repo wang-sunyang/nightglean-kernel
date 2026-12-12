@@ -7,7 +7,7 @@ bits 32
 section .text
 
 extern syscall_dispatch
-extern kernel_boot_tasks        ; C function: start multitasking after user demo
+extern kernel_resume_after_user ; C: dispatch next process / start multitasking
 global switch_to_user
 global syscall_stub
 global user_program
@@ -68,45 +68,29 @@ syscall_stub:
 
 .do_exit:
     ; We are already in ring 0 (CPL=0) inside the syscall handler.
-    ; Simplest correct return: restore a clean kernel stack and JMP to the
-    ; kernel continuation.  No IRET needed (no privilege change).
+    ; Restore a clean kernel stack and hand control back to the kernel,
+    ; which decides whether to launch the next process or start tasks.
     mov esp, 0x90000                          ; clean kernel stack top
-    jmp kernel_boot_tasks
+    jmp kernel_resume_after_user
 
 ; ------------------------------------------------------------
 ;  user_program - the actual ring 3 demo, written in assembly.
 ;  It only asks the kernel for services via int 0x80.
 ; ------------------------------------------------------------
 user_program:
-    ; --- TEST 1: legitimate syscall with a user-space pointer ---
+    ; --- Read MY process's private data page at virtual 0x40000 ---
+    ; Each process has its own CR3, so this SAME virtual address resolves
+    ; to a different physical page ('A' for proc0, 'B' for proc1).
+    mov al, [0x40000]               ; al = 'A' or 'B' depending on CR3
+    mov [msg_proc], al              ; patch char into byte 0 of our message
+
+    ; --- sys_print(msg) via int 0x80 ---
     mov eax, 0                      ; SYS_PRINT
-    mov ebx, msg_ring3
-    mov ecx, msg_ring3_len
+    mov ebx, msg_proc
+    mov ecx, msg_proc_len
     int 0x80
 
-    ; --- TEST 2: ILLEGAL syscall - pass a KERNEL address (VGA 0xB8000).
-    ; The kernel's argument validator must REJECT this.  If isolation is
-    ; working, EAX comes back 0xFFFFFFFE and nothing is printed from VGA.
-    mov eax, 0                      ; SYS_PRINT
-    mov ebx, 0xB8000                ; kernel VGA address (forbidden!)
-    mov ecx, 8
-    int 0x80
-    cmp eax, 0xFFFFFFFE             ; did the kernel reject it?
-    jne .unsafe                     ; NO -> isolation FAILED
-    mov eax, 0                      ; print "kernel ptr REJECTED (isolated)"
-    mov ebx, msg_rejected
-    mov ecx, msg_rejected_len
-    int 0x80
-    jmp .done
-
-.unsafe:
-    mov eax, 0
-    mov ebx, msg_unsafe
-    mov ecx, msg_unsafe_len
-    int 0x80
-
-.done:
-    ; --- sys_exit(0) -> back to kernel ---
+    ; --- sys_exit(0) -> back to kernel (kernel resumes next process) ---
     mov eax, 2                      ; SYS_EXIT
     xor ebx, ebx
     int 0x80
@@ -114,9 +98,7 @@ user_program:
     hlt                             ; never reached
 
 section .rodata
-msg_ring3:   db "OK  user says: hello from RING 3 via int 0x80!", 0
-msg_ring3_len: equ 46
-msg_rejected: db "OK  kernel ptr 0xB8000 REJECTED - isolation WORKS!", 0
-msg_rejected_len: equ 50
-msg_unsafe:  db "FAIL illegal kernel pointer was accepted!", 0
-msg_unsafe_len: equ 41
+; Byte 0 is overwritten at runtime with this process's private-page char.
+msg_proc:    db "? : my private page @0x40000 (independent CR3 space)", 0
+msg_proc_len: equ 52
+

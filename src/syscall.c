@@ -5,6 +5,7 @@
 #include "syscall.h"
 #include "gdt.h"
 #include "sched.h"
+#include "process.h"
 
 /* Print callback provided by the kernel (VGA output). */
 static print_fn kprint = 0;
@@ -39,11 +40,13 @@ int syscall_valid_user_range(unsigned int ptr, unsigned int len)
     if (end < ptr) return 0;                    /* overflow */
 
     /* Every byte must lie inside one of the whitelisted user pages. */
-    int in_code  = (ptr >= USER_CODE_PAGE   && end <= USER_CODE_PAGE   + 0x1000);
-    int in_data  = (ptr >= USER_DATA_PAGE   && end <= USER_DATA_PAGE   + 0x1000);
-    int in_stack = (ptr >= USER_STACK_BASE  && end <= USER_STACK_TOP);
+    int in_code    = (ptr >= USER_CODE_PAGE   && end <= USER_CODE_PAGE   + 0x1000);
+    int in_data    = (ptr >= USER_DATA_PAGE   && end <= USER_DATA_PAGE   + 0x1000);
+    int in_data2   = (ptr >= USER_DATA_PAGE2  && end <= USER_DATA_PAGE2  + 0x1000);
+    int in_stack   = (ptr >= USER_STACK_BASE  && end <= USER_STACK_TOP);
+    int in_private = (ptr >= PROC_PRIVATE_VADDR && end <= PROC_PRIVATE_VADDR + 0x1000);
 
-    return (in_code || in_data || in_stack) ? 1 : 0;
+    return (in_code || in_data || in_data2 || in_stack || in_private) ? 1 : 0;
 }
 
 unsigned int syscall_dispatch(unsigned int num, unsigned int a,
@@ -74,15 +77,23 @@ unsigned int syscall_dispatch(unsigned int num, unsigned int a,
     }
 }
 
-void syscall_launch_user(void)
+/* Common launcher used by both builds.  Switches to the given address
+ * space (CR3) then irets into the shared ring3 user program. */
+void syscall_launch_process(int idx)
 {
-    /* Set up the kernel stack used by the CPU on ring3->ring0 interrupt.
-     * Use the well-known kernel stack top. */
+    /* Kernel stack for ring3->ring0 transitions (same for all processes). */
     tss_set_kernel_stack(0x90000, KERNEL_DS);
 
-    /* A dedicated 4KB user stack allocated for the demo program. */
-    unsigned int user_stack_top = 0x94000;   /* below 0x90000 kernel stack,
-                                              * above RAM disk pages */
+    /* Load this process's page directory -> its private page mapping. */
+    process_switch(idx);
+
+    /* Dedicated user stack virtual address (mapped user in every process). */
+    unsigned int user_stack_top = 0x94000;
 
     switch_to_user((unsigned int)(unsigned long)user_program, user_stack_top);
+}
+
+void syscall_launch_user(void)
+{
+    syscall_launch_process(0);
 }
