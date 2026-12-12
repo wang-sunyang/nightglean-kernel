@@ -50,9 +50,10 @@ global irq0_stub
 irq0_stub:
     pushad                          ; save EAX ECX EDX EBX ESP EBP ESI EDI
 
-    mov ax, 0x10                    ; kernel data segment
-    mov ds, ax
-    mov es, ax
+    ; NOTE: do NOT reload DS/ES here.  When preempting ring 3, IRET restores
+    ; CS/SS but NOT DS/ES, so clobbering them to 0x10 would corrupt the user
+    ; process's data segments on return.  Flat model means the incoming DS/ES
+    ; are fine for the kernel C code too.
 
     ; Send EOI to master PIC BEFORE the call.  Doing it after would
     ; clobber AL (and thus EAX) which carries timer_isr's return value!

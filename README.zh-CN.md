@@ -6,9 +6,9 @@
 
 🌐 **语言**: [English](README.md) | **简体中文**
 
-[![Build 009](docs/build-009-screenshot.png)](docs/build-009-screenshot.png)
+[![Build 010](docs/build-010-screenshot.png)](docs/build-010-screenshot.png)
 
-*Build 009 在 QEMU 中运行——两个进程各有独立 CR3 页目录，都访问虚拟地址 0x40000 却读到不同数据（'A' 和 'B'），证明地址空间相互独立。*
+*Build 010 在 QEMU 中运行——抢占式多进程调度器。PIT 定时器（100Hz）抢占 ring3 进程，轮转切换 CR3，两个私有计数器持续增长且调度次数均衡。*
 
 ## 当前状态
 
@@ -24,6 +24,7 @@
 - [x] Ring 3 用户态 + `int 0x80` 系统调用（GDT 用户段、TSS、系统调用门）
 - [x] 进程隔离——U/S 分页（内核页仅 supervisor 可访问）+ 系统调用参数校验
 - [x] 多进程——独立 CR3 页目录，相同虚拟地址映射到不同物理数据
+- [x] 抢占式进程调度——PIT 定时器抢占 ring3，保存/恢复 CR3 + 寄存器帧，轮转调度
 
 ## 快速开始
 
@@ -51,10 +52,11 @@ NGFS (nightglean File System) on 64KB RAM disk:
   delete KERNEL.LOG -> lookup = 0 (0=gone), free = 125
 CR0 = 0x00000011  (PG=1, PE=1) | NGFS + PMM + Heap OK
 
-TWO PROCESSES, INDEPENDENT CR3 ADDRESS SPACES:
-A : my private page @0x40000 (independent CR3 space)
-B : my private page @0x40000 (independent CR3 space)
-LIVE TASK COUNTERS (preemptive, ring0 kernel tasks):
+PREEMPTIVE SCHEDULING (PIT 100Hz, IF=1, ring3 preempted):
+PROC A private[0x40001] = 120   switches = 145
+PROC B private[0x40001] = 117   switches = 146
+active = B  CR3 = 0x0003c000
+SAME code + SAME vaddr 0x40000, DIFFERENT CR3 -> A vs B
   [A] counter: 96       << running
   [B] counter: 96       << running
   [C] counter: 96       << running
@@ -103,8 +105,17 @@ kernel_entry.asm (32 位) -> kernel.c
   │    其他 PDE 从内核复制（identity 内核映射）。
   │  - 每个进程的私有数据页（虚拟 0x40000）映射到不同物理页（'A'/'B'）。
   │  - 同一用户程序 + 同一虚拟地址，不同 CR3 → 读到不同数据。
-  │    SYS_EXIT → kernel_resume_after_user() 启动下一进程，
-  │    最后恢复内核 CR3 并启动多任务。
+  │
+  │  Build 010 抢占式进程调度：
+  │  - 每个进程有独立内核栈 + 保存的中断帧；初始帧设 EFLAGS.IF=1，
+  │    让 PIT 能抢占 ring3。
+  │  - 每次定时器 tick 且处于 ring3：保存当前 ESP，轮转下一进程，
+  │    切换 CR3 + TSS.esp0，返回下一进程的保存帧；irq0_stub 的
+  │    popad + iret 透明恢复该进程。
+  │  - 关键：irq0_stub 不能重载 DS/ES（IRET 不恢复它们）。
+  │  - sched_init()（PIC/PIT）必须在启动用户进程前完成。
+  │  - 每个进程永久循环递增自己的私有计数器；两个计数都增长、
+  │    调度次数均衡 → 真实抢占。
 ```
 
 ## 仓库结构
@@ -149,6 +160,7 @@ nightglean-kernel/
 | 系统调用 | `int 0x80` 门 → 分发（SYS_PRINT、SYS_GETPID、SYS_EXIT） |
 | 隔离 | U/S 分页（内核页仅 supervisor）+ 系统调用参数校验 |
 | 多进程 | 每进程独立 CR3 页目录 |
+| 抢占 | PIT 定时器抢占 ring3，保存/恢复 ESP + CR3，轮转调度 |
 | 测试环境 | QEMU |
 | 初始架构 | x86（规划支持 RISC-V / ARM） |
 
@@ -165,6 +177,7 @@ nightglean-kernel/
 | 007 | 2026-12-10 | Ring 3 用户态 + `int 0x80` 系统调用——用户/内核特权隔离 |
 | 008 | 2026-12-12 | 进程隔离——U/S 分页 + 系统调用参数校验 |
 | 009 | 2026-12-12 | 多进程——独立 CR3 空间，相同虚拟地址读到不同数据 |
+| 010 | 2026-12-12 | 抢占式进程调度——PIT 抢占 ring3，CR3 轮转 |
 
 ## 愿景
 

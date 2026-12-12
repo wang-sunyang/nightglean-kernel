@@ -279,7 +279,7 @@ void kernel_main(void)
     /* --- Header --- */
     print_at(0, 0, "================================================================================", COLOR_CYAN_ON_BLACK);
     print_at(1, 8, "  nightglean kernel", COLOR_GREEN_ON_BLACK);
-    print_at(2, 8, "  Build 009 - MULTI-PROCESS + INDEPENDENT CR3 SPACES", COLOR_GREEN_ON_BLACK);
+    print_at(2, 8, "  Build 010 - PREEMPTIVE MULTI-PROCESS SCHEDULER", COLOR_GREEN_ON_BLACK);
     print_at(3, 0, "================================================================================", COLOR_CYAN_ON_BLACK);
 
     /* --- Set up the machine --- */
@@ -358,13 +358,14 @@ void kernel_main(void)
      *  syscall gate, then iret into a user-mode program that can
      *  only talk to the kernel through system calls.
      * ============================================================ */
-    print_at(18, 4, "TWO PROCESSES, INDEPENDENT CR3 ADDRESS SPACES:", COLOR_CYAN_ON_BLACK);
+    print_at(18, 4, "PREEMPTIVE MULTI-PROCESS SCHEDULER starting...", COLOR_CYAN_ON_BLACK);
 
     gdt_install();                       /* kernel + user segments + TSS */
-    syscall_init();                      /* install int 0x80 DPL3 gate */
+    sched_init();                        /* IDT + PIC remap + PIT @ 100Hz FIRST */
+    syscall_init();                      /* install int 0x80 DPL3 gate AFTER idt_init */
     syscall_set_print(syscall_print_fn); /* user sys_print -> VGA output */
-    process_init();                      /* build 2 process page directories */
-    syscall_launch_process(0);           /* iret into process 0; never returns here */
+    process_init();                      /* build 2 process PDs + kernel stacks */
+    process_sched_start();               /* iret ring3 + timer preemption; never returns */
 
     /* unreachable */
     for (;;) { __asm__ volatile ("hlt"); }

@@ -1,27 +1,34 @@
 /* ============================================================
  *  nightglean kernel - Process / address-space interface
- *  Build 009: Multiple processes with independent CR3 spaces
+ *  Build 010: Preemptive multi-process scheduling
  * ============================================================ */
 #ifndef NG_PROCESS_H
 #define NG_PROCESS_H
 
-#define MAX_PROCESSES   2
+#define MAX_PROCESSES          2
+#define PROC_PRIVATE_VADDR     0x40000u
+#define PROC_KERNEL_STACK_BASE 0x80000u   /* kernel stacks: 0x80000, 0x81000 */
+#define PROC_KERNEL_STACK_SIZE 0x1000u
+#define PROC_USER_STACK        0x94000u
 
-/* Virtual address of each process's PRIVATE data page.  All processes
- * use the SAME virtual address, but each CR3 maps it to a DIFFERENT
- * physical page -> proving independent address spaces. */
-#define PROC_PRIVATE_VADDR  0x40000u
-
-/* Set up the two process page directories and their private data pages. */
+/* Set up page directories, private data pages and initial kernel frames. */
 void process_init(void);
 
 /* Switch to process idx's address space (loads its CR3). */
 void process_switch(int idx);
 
-/* Get the current physical page directory (for returning to kernel space). */
 unsigned int process_kernel_cr3(void);
-
-/* Get a pointer to a process's private data page (kernel identity view). */
 char *process_private_page(int idx);
+
+/* --- Build 010: preemptive scheduling --- */
+/* Set process_mode and iret into process 0 (never returns). */
+void process_sched_start(void);
+
+/* Called by timer_isr when a user process is running.  Saves current
+ * process frame, round-robins to next, switches CR3, returns next ESP. */
+unsigned int process_timer_tick(unsigned int current_esp);
+
+/* 1 while user processes are being preemptively scheduled. */
+extern int process_mode;
 
 #endif

@@ -16,7 +16,7 @@ bits 16
 
 KERNEL_SECTOR   equ 2           ; kernel starts at disk sector 2 (CHS)
 KERNEL_LOAD_SEG equ 0x1000      ; load to 0x1000:0000 = physical 0x10000
-KERNEL_SECTORS  equ 24          ; read 24 sectors (12 KB) - covers .text+.data; .bss zeroed at runtime
+KERNEL_SECTORS  equ 36          ; read 36 sectors (18 KB) - covers larger kernel
 
 start:
     ; --- 初始化段寄存器和栈 ---

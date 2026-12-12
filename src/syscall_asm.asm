@@ -78,27 +78,11 @@ syscall_stub:
 ;  It only asks the kernel for services via int 0x80.
 ; ------------------------------------------------------------
 user_program:
-    ; --- Read MY process's private data page at virtual 0x40000 ---
-    ; Each process has its own CR3, so this SAME virtual address resolves
-    ; to a different physical page ('A' for proc0, 'B' for proc1).
-    mov al, [0x40000]               ; al = 'A' or 'B' depending on CR3
-    mov [msg_proc], al              ; patch char into byte 0 of our message
-
-    ; --- sys_print(msg) via int 0x80 ---
-    mov eax, 0                      ; SYS_PRINT
-    mov ebx, msg_proc
-    mov ecx, msg_proc_len
-    int 0x80
-
-    ; --- sys_exit(0) -> back to kernel (kernel resumes next process) ---
-    mov eax, 2                      ; SYS_EXIT
-    xor ebx, ebx
-    int 0x80
-
-    hlt                             ; never reached
-
-section .rodata
-; Byte 0 is overwritten at runtime with this process's private-page char.
-msg_proc:    db "? : my private page @0x40000 (independent CR3 space)", 0
-msg_proc_len: equ 52
+    ; Build 010: each process runs FOREVER, incrementing a counter in its
+    ; OWN private page (virtual 0x40000 -> different physical per CR3).
+    ; The PIT timer (IF=1) preempts us and switches to the other process.
+    ; The kernel displays both counters: both growing => real preemption.
+.loop:
+    inc byte [0x40001]              ; bump this process's private counter
+    jmp .loop                       ; never exits; timer does the switching
 

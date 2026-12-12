@@ -9,6 +9,7 @@
  * ============================================================ */
 #include "sched.h"
 #include "pmm.h"
+#include "process.h"
 
 /* --- Assembly routines --- */
 extern void idt_flush(unsigned int);
@@ -193,6 +194,13 @@ unsigned int timer_isr(unsigned int current_esp)
 {
     timer_ticks++;
 
+    /* Build 010: if user processes are being preempted, delegate to the
+     * process scheduler (round-robin CR3 + frame switch). */
+    if (process_mode) {
+        return process_timer_tick(current_esp);
+    }
+
+    /* Legacy Build 005 ring-0 task scheduling (unused in build 010). */
     if (task_count <= 1) return 0;
 
     /* Save where the interrupted task should resume. */

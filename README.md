@@ -6,9 +6,9 @@
 
 A next-generation OS kernel, built from the very first line of assembly.
 
-[![Build 009](docs/build-009-screenshot.png)](docs/build-009-screenshot.png)
+[![Build 010](docs/build-010-screenshot.png)](docs/build-010-screenshot.png)
 
-*Build 009 running in QEMU — two processes with independent CR3 page directories both read virtual address 0x40000, but see different data ('A' and 'B'), proving separate address spaces.*
+*Build 010 running in QEMU — preemptive multi-process scheduler. The PIT timer (100Hz) preempts ring-3 processes, round-robins CR3, and both private counters grow with balanced switch counts.*
 
 ## Status
 
@@ -24,6 +24,7 @@ A next-generation OS kernel, built from the very first line of assembly.
 - [x] Ring 3 user mode + `int 0x80` system calls (GDT user segments, TSS, syscall gate)
 - [x] Process isolation — U/S paging (kernel pages supervisor-only) + syscall argument validation
 - [x] Multi-process — independent CR3 page directories, same virtual address → different physical data
+- [x] Preemptive process scheduling — PIT timer preempts ring 3, saves/restores CR3 + register frames, round-robin
 
 ## Quick Start
 
@@ -51,10 +52,11 @@ NGFS (nightglean File System) on 64KB RAM disk:
   delete KERNEL.LOG -> lookup = 0 (0=gone), free = 125
 CR0 = 0x00000011  (PG=1, PE=1) | NGFS + PMM + Heap OK
 
-TWO PROCESSES, INDEPENDENT CR3 ADDRESS SPACES:
-A : my private page @0x40000 (independent CR3 space)
-B : my private page @0x40000 (independent CR3 space)
-LIVE TASK COUNTERS (preemptive, ring0 kernel tasks):
+PREEMPTIVE SCHEDULING (PIT 100Hz, IF=1, ring3 preempted):
+PROC A private[0x40001] = 120   switches = 145
+PROC B private[0x40001] = 117   switches = 146
+active = B  CR3 = 0x0003c000
+SAME code + SAME vaddr 0x40000, DIFFERENT CR3 -> A vs B
   [A] counter: 96       << running
   [B] counter: 96       << running
   [C] counter: 96       << running
@@ -104,8 +106,18 @@ kernel_entry.asm (32-bit) -> kernel.c
   │  - Each process's private data page (virtual 0x40000) maps to a
   │    DIFFERENT physical page ('A' / 'B').
   │  - Same user program + same virtual address, different CR3 => different
-  │    data read. SYS_EXIT -> kernel_resume_after_user() launches next
-  │    process, then restores kernel CR3 and starts multitasking.
+  │    data read.
+  │
+  │  Build 010 PREEMPTIVE PROCESS SCHEDULING:
+  │  - Each process has its OWN kernel stack + saved interrupt frame;
+  │    initial frame sets EFLAGS.IF=1 so the PIT can preempt ring 3.
+  │  - On each timer tick while in ring3: save current ESP, round-robin
+  │    to next process, switch CR3 + TSS.esp0, return next saved ESP;
+  │    irq0_stub's `popad + iret` transparently resumes that process.
+  │  - CRITICAL: irq0_stub must NOT reload DS/ES (IRET can't restore them).
+  │  - sched_init() (PIC/PIT) runs BEFORE launching user processes.
+  │  - Each process loops forever incrementing its own private counter;
+  │    both counters grow with balanced switch counts => real preemption.
 ```
 
 ## Repository Layout
@@ -150,6 +162,7 @@ nightglean-kernel/
 | System calls | `int 0x80` gate → dispatch (SYS_PRINT, SYS_GETPID, SYS_EXIT) |
 | Isolation | U/S paging (kernel supervisor-only) + syscall arg validation |
 | Multi-process | Independent CR3 page directories per process |
+| Preemption | PIT timer preempts ring3, save/restore ESP + CR3, round-robin |
 | Test environment | QEMU |
 | Initial architecture | x86 (RISC-V / ARM planned) |
 
@@ -166,6 +179,7 @@ nightglean-kernel/
 | 007 | 2026-12-10 | Ring 3 user mode + `int 0x80` syscalls — user/kernel privilege separation |
 | 008 | 2026-12-12 | Process isolation — U/S paging + syscall argument validation |
 | 009 | 2026-12-12 | Multi-process — independent CR3 spaces, same vaddr → different data |
+| 010 | 2026-12-12 | Preemptive process scheduling — PIT preempts ring3, CR3 round-robin |
 
 ## Vision
 
